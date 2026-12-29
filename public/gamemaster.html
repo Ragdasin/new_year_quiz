@@ -10,15 +10,18 @@
 </head>
 <body class="gm">
 <div id="mast"></div>
+<div class="row" id="present" hidden><button class="main" data-do="present">Åbn storskærm ↗</button><span id="displayState">Kun mig · Flyt det nye vindue til projektoren.</span><button data-do="music">Slå ventemusik fra</button></div>
 <p id="err" class="err" role="alert"></p>
 <div class="cols">
-  <main><div id="top"></div><div id="player"><div id="spotwrap"><div id="spot"></div></div><div id="links"></div></div><div id="app"></div></main>
+  <main><div id="player"><div id="spotwrap" style="position:relative"><div id="spot"></div><div id="spotlock" hidden style="position:absolute;inset:0;z-index:3;background:rgba(255,210,31,.96);border:3px solid #141414;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;text-align:center"><b>Log ind på Spotify for at afspille musik</b><span class="small">Log ind i samme browser, og genindlæs siden for fulde sange.</span><div class="row"><a style="background:#141414;color:#f4f2ec;padding:8px 14px;text-decoration:none;font-weight:800" href="https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F" target="_blank" rel="noopener">Log ind på Spotify ↗</a><button type="button" onclick="location.reload()">Genindlæs</button><button type="button" data-do="skipspot">Fortsæt uden Spotify</button></div></div></div><div id="links"></div></div><div id="top"></div><div id="app"></div></main>
   <aside id="side" class="small"></aside>
 </div>
 <canvas id="scene" hidden></canvas><div id="dock" hidden></div>
 <div id="ev" hidden></div><div id="evbar" class="row" hidden></div>
 <div id="show" hidden><canvas></canvas><div class="bar" id="bar"></div></div>
 <script type="module">
+import { lobbyMusic } from '/spil/lobby.js';
+import { intro } from '/spil/intro.js';
 import { connect, esc, points, letters, mast, FIELD } from '/spil/net.js';
 import { wheel, wheelEvents } from '/spil/wheel.js';
 import { finale, finaleEvents, FINALE_END } from '/spil/finale.js';
@@ -29,30 +32,86 @@ import { draw as cardDraw, cardEvents } from '/spil/kort.js';
 import { mount, unmount, sounds } from '/spil/ev.js';
 import { ico } from '/spil/paper.js';
 import { scene } from '/spil/scene.js';
+import { moleFx } from '/spil/molefx.js';
+import { raket, raketEvents } from '/spil/raket.js';
+import { sandorm, sandormEvents } from '/spil/sandorm.js';
+import { mixAnim, mixEvents, MIX_END } from '/spil/mixfx.js';
 const icons = t => (t?.members ?? []).map(m => ico(m.char)).join('');
 
 const $ = s => document.querySelector(s), show = $('#show');
-let room, net, s, stopShow, showKey, sound, errTimer, playing, closed = 0, peek = null, evKey, bombAt = null, spot, spotUri, isPlaying = false, resume = false, seekTo = 0, loading = 0, started = false, wantPlay = false, stepAt = 0, was = false, sure = null, trial = false, cue = 0;
-try { room = JSON.parse(localStorage.gm || 'null'); } catch {}
+let room, net, s, stopShow, showKey, sound, errTimer, playing, closed = 0, peek = null, evKey, bombAt = null, bidKey = null, spot, spotUri, isPlaying = false, resume = false, seekTo = 0, loading = 0, started = false, wantPlay = false, stepAt = 0, was = false, sure = null, trial = false, cue = 0;
+try {
+  if (location.hash.startsWith('#gm=')) {
+    room = JSON.parse(decodeURIComponent(location.hash.slice(4)));
+    localStorage.gm = JSON.stringify(room);
+    history.replaceState(null, '', location.pathname);
+  } else {
+    room = JSON.parse(localStorage.gm || 'null');
+  }
+} catch {}
 const error = m => { $('#err').textContent = m || ''; clearTimeout(errTimer); if (m) errTimer = setTimeout(error, 6000); };
 const set = (el, html) => { el = $(el); if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } };
 const btn = (label, m, cls = '') => `<button class="${cls}" data-m='${esc(JSON.stringify(m))}'>${label}</button>`;
 
+const music = lobbyMusic($('#present [data-do=music]'));
+let audience, channel, skipped = false;
+function present(silent) {
+  const sw = screen.availWidth || 1440, sh = screen.availHeight || 900;
+  const sx = screen.availLeft ?? 0, sy = screen.availTop ?? 0;
+  const half = Math.floor(sw / 2);
+  try { window.moveTo(sx, sy); window.resizeTo(half, sh); } catch {}
+  if (audience && !audience.closed) {
+    try { audience.moveTo(sx + half, sy); audience.resizeTo(sw - half, sh); } catch {}
+    if (s?.big) net.send({ t: 'opts', big: false });
+    audience.focus(); return;
+  }
+  const id = crypto.randomUUID();
+  channel?.close();
+  channel = new BroadcastChannel(id);
+  channel.onmessage = publish;
+  audience = window.open('/spil/skaerm#' + id, '_blank', `popup,left=${sx + half},top=${sy},width=${sw - half},height=${sh}`);
+  if (!audience) { if (!silent) error('Tillad pop op-vinduer, og prøv igen.'); return; }
+  try { audience.moveTo(sx + half, sy); audience.resizeTo(sw - half, sh); } catch {}
+  if (s?.big) net.send({ t: 'opts', big: false });
+  peek = null; if (s) render();
+}
+function publish() {
+  if (!channel) return;
+  if (!audience || audience.closed) {
+    channel.close(); channel = null;
+    $('#displayState').textContent = 'Storskærmen er lukket';
+    return;
+  }
+  if (!s) return channel.postMessage(null);
+  $('#displayState').textContent = 'Storskærmen er åben · Lyden kommer herfra';
+  const view = look();
+  if (s.open) { delete view.news; delete view.song; }
+  channel.postMessage({ ...view, ev: s.ev, final: s.final, results: closed === s.final?.at,
+    mixAt: s.mixAt, introAt: s.introAt, cardsOn: s.cardsOn, moleOn: s.moleOn, trends: s.trends, stikOn: s.stikOn,
+    teamPlay: s.teamPlay, multipleTeams: s.multipleTeams, skipIntro: skipped, molePing: s.molePing });
+}
+setInterval(publish, 1000);
+document.addEventListener('close', e => {
+  if (s?.phase === 'ready' && e.target.matches?.('.quiz-intro')) { skipped = true; publish(); }
+}, true);
 async function newGame() {
+  music.unlock();
+  present(true);
   try {
     const r = await fetch('/api/quiz/new', { method: 'POST' }); if (!r.ok) throw 0;
     room = await r.json(); localStorage.gm = JSON.stringify(room); start();
   } catch { error('Kunne ikke oprette et spil. Prøv igen.'); }
 }
 function home(msg) {
-  net?.stop(); net = s = sure = null; sound?.stop(); sound = null; closeShow(); unmount($('#ev')); $('#evbar').hidden = true; evKey = peek = null; playing = null; embed(); set('#side', ''); set('#app', ''); theatre();
+  music.stop(); $('#present').hidden = true; skipped = false;
+  net?.stop(); net = s = sure = null; publish(); sound?.stop(); sound = null; closeShow(); unmount($('#ev')); $('#evbar').hidden = true; evKey = peek = null; playing = null; embed(); set('#side', ''); set('#app', ''); theatre();
   set('#top', `<div class="field">${letters('Stop pressen!')}</div><button class="main" data-do="new">Opret nyt spil</button> <a href="/spil/demo.html">Prøv animationerne</a>`); error(msg);
 }
 function start() {
   net?.stop(); closed = 0; trial = false;
   net = connect(room.code, () => ({ t: 'host', key: room.key }), {
     gone: m => { localStorage.removeItem('gm'); room = null; home(m.ended ? 'Spillet er afsluttet.' : 'Det gamle spil findes ikke længere.'); },
-    error, status: ok => error(ok ? '' : 'Forbinder igen …'), state: x => { s = x; render(); },
+    error, status: ok => error(ok ? '' : 'Forbinder igen …'), state: x => { s = x; if (audience && !audience.closed && s.big) net.send({ t: 'opts', big: false }); render(); },
   });
 }
 document.addEventListener('click', e => {
@@ -60,19 +119,64 @@ document.addEventListener('click', e => {
   if (b.dataset.ask) { sure = JSON.parse(b.dataset.ask); side(); return $('.sure').scrollIntoView({ block: 'center' }); }
   if (b.dataset.do === 'nosure') { sure = null; return side(); }
   if (b.dataset.m) { sure = null; if (s?.big && /"(start|next)"/.test(b.dataset.m)) peek = null; // facit må ikke hænge ved på storskærmen
-    if (/"(next|evnext|evskip|announce)"/.test(b.dataset.m)) { if (Date.now() - stepAt < 700) return; stepAt = Date.now(); } // et dobbeltklik må ikke springe en sang over
+    if (/"start"/.test(b.dataset.m) && (!audience || audience.closed)) present(true);
+    if (/"(next|rulesnext|evnext|evskip|announce)"/.test(b.dataset.m)) { if (Date.now() - stepAt < 700) return; stepAt = Date.now(); } // et dobbeltklik må ikke springe en sang over
     if (['next', 'goto', 'review'].includes(JSON.parse(b.dataset.m).t)) hush(); sound ??= new Sound(); return net.send(JSON.parse(b.dataset.m)); }
   const d = b.dataset.do;
   if (d === 'new') newGame();
+  if (d === 'present') present();
+  if (d === 'music') music.toggle();
   if (d === 'peek') { peek = hidden(); render(); }
-  if (d === 'play' && spot) { if (Date.now() < loading) wantPlay = true; else if (isPlaying) spot.pause(); else if (!cue) { const id = spotUri, go = () => { cue = 0; if (spotUri !== id || s?.ev || s?.phase !== 'q') return; started ? spot.resume() : spot.play(); started = true; }; if (onStage()) cue = setTimeout(go, 500); else go(); } } // storskærm: nålen når tilbage på pladen, før musikken fortsætter
-  if (d === 'zero' && spot && Date.now() >= loading) { seekTo = 0; spot.pause(); isPlaying = false; loading = Date.now() + 4000; wantPlay = true; const id = spotUri; setTimeout(() => spotUri === id && spot.loadUri(uri(id)), 120); } // Spotify ignorerer seek(0)
+  if (d === 'play' && spot) {
+    if (spot === spotify) {
+      if (!spotReady) { wantPlay = true; waiting = true; watchProgress(10000); label(); }
+      else if (isPlaying) { manualPause = true; pauseSpot(); }
+      else {
+        // Send direkte fra klikket, så browseren registrerer brugerens handling.
+        manualPause = false;
+        wantPlay = false;
+        playSpotify();
+      }
+    } else if (Date.now() < loading) wantPlay = true;
+    else if (isPlaying) file.pause();
+    else if (!cue) {
+      const id = spotUri, go = () => { cue = 0; if (spotUri !== id || s?.ev || s?.phase !== 'q') return; file.play(); };
+      if (onStage()) cue = setTimeout(go, 500); else go();
+    }
+  }
+  if (d === 'zero' && spot) {
+    resetProgress(); seekTo = 0; wantPlay = started = isPlaying = false;
+    if (spot === spotify) {
+      if (!spotReady) { wantPlay = true; waiting = true; watchProgress(10000); label(); }
+      else {
+        waiting = true; watchProgress(8000); label();
+        if (spotify.playFromStart) spotify.playFromStart();
+        else { spotify.seek(0); spotify.play(); }
+      }
+    } else if (Date.now() >= loading) { file.seek(0); file.play(); }
+  }
   if (d === 'closeshow') { closed = s.final.at; closeShow(); render(); }
   if (d === 'stik') { // prøve fra lobbyen eller genudsendelse. Kun på denne skærm
+    hush();
     const at = net.now() + 300, old = s.phase === 'final' && s.final.stabs?.at(+b.dataset.i), f = old ? { ...old, at } : null, x = f ? { at, run: (c, now, end) => sceneRun(c, f, now, end), events: sceneEvents(f) } : trialOf(b.dataset.k, at);
     trial = x; openShow('k' + at, c => x.run(c, net.now, () => setTimeout(() => { if (trial === x) { trial = false; closeShow(); render(); } })), x.events, at); set('#bar', '<button data-do="nostik">Luk</button>');
   }
   if (d === 'nostik') { trial = false; closeShow(); render(); }
+  if (d === 'skipspot') {
+    const dlg = document.createElement('dialog');
+    dlg.style.cssText = 'max-width:460px;border:4px solid #141414;background:#f4f2ec;padding:22px;box-shadow:8px 8px 0 #141414';
+    dlg.innerHTML = `<h2 style="margin-top:0;border:0;padding:0">Spil uden Spotify?</h2>
+      <p><b>Advarsel:</b> Nytårsquizzen er en musikquiz, hvor sangene giver ledetråde til spørgsmålene. Uden Spotify-login spiller musikken ikke i fuld længde, og I mister en stor del af oplevelsen.</p>
+      <div class="row" style="margin-top:16px">
+        <button type="button" class="main" id="yesSkip">Ja, jeg forstår</button>
+        <button type="button" id="noSkip">Annuller</button>
+      </div>`;
+    document.body.append(dlg);
+    dlg.onclose = () => dlg.remove();
+    dlg.querySelector('#noSkip').onclick = () => dlg.close();
+    dlg.querySelector('#yesSkip').onclick = () => { skipSpotify = true; dlg.close(); paint(); };
+    dlg.showModal();
+  }
   if (d === 'fullscreen') full();
   if (d === 'menu') { document.body.classList.toggle('menu'); wake(); }
 });
@@ -105,68 +209,247 @@ const file = { play() { tape.play().catch(() => label()); }, resume() { this.pla
   tape.src = start ? `${u}#t=${start}` : u; tape.load(); } }, blobs = {};
 tape.addEventListener('canplay', () => { if (spot !== file || !loading) return; loading = 0; if (wantPlay) { wantPlay = false; started = true; file.play(); } });
 for (const e of ['playing', 'pause', 'ended']) tape.addEventListener(e, () => { if (spot !== file || Date.now() < loading) return; isPlaying = e === 'playing'; if (isPlaying) started = true; label(); });
-window.onSpotifyIframeApiReady = api => api.createController($('#spot'), { uri: 'spotify:track:4w3tQBXhn5345eUXDGBWZG', width: '100%', height: 152 }, c => {
-  spotify = c; if (spot !== file) spotUri = '';
-  c.addListener('ready', () => { if (spot !== c) return; loading = 0; if (wantPlay) { wantPlay = false; started = true; c.play(); } });
+// En afspiller kan stå stille, selv om Spotify melder isPaused=false.
+const OPUS_SONG = '3v2oAQomhOcYCPPHafS3KV'; // Eric Prydz – Opus (lobby + opstart indtil 1. sang)
+const WINNER_SONG = '4kLLWz7srcuLKA7Et40PQR'; // Black Eyed Peas – I Gotta Feeling
+const canPlay = () => s?.phase === 'q' || (['lobby', 'ready'].includes(s?.phase) && playing === OPUS_SONG) || (s?.phase === 'final' && playing === WINNER_SONG);
+let lastPosition = -1, progressTimer, waiting = false, stalled = false, spotReady = false, previewMode = false, retriedStart = false, spotifyVerified = false, skipSpotify = false, lobbyHeads = 0, manualPause = false, opusStartedAt = 0;
+function autoPlayOpus() {
+  if (previewMode || s?.phase !== 'lobby' || playing !== OPUS_SONG || manualPause || isPlaying || waiting || !spot || spot !== spotify) return;
+  if (spotReady) { wantPlay = false; playSpotify(); }
+  else wantPlay = true;
+}
+addEventListener('pointerdown', () => { if (s?.phase === 'lobby' && stalled && !manualPause) autoPlayOpus(); }, { passive: true });
+function resetProgress() {
+  clearTimeout(progressTimer);
+  lastPosition = -1;
+  waiting = stalled = false;
+}
+function pauseSpot() {
+  if (!spot) return;
+  if (spot === spotify && (!spotReady || spotify.loading)) return; // kø aldrig pause ind i Spotifys _commandQ under indlæsning
+  spot.pause();
+}
+function playbackFailed() {
+  if (!spotify || spot !== spotify || !canPlay() || s.ev) return;
+  resetProgress();
+  wantPlay = isPlaying = false;
+  loading = 0;
+  stalled = true;
+  label();
+  wake();
+}
+function watchProgress(ms = 8000) {
+  clearTimeout(progressTimer);
+  progressTimer = setTimeout(playbackFailed, ms);
+}
+function playSpotify() {
+  if (previewMode || !spotify || spot !== spotify || !spotUri || !canPlay() || s.ev) return;
+  const retry = stalled;
+  stalled = false;
+  waiting = true;
+  watchProgress(8000);
+  label();
+  if (started && !retry) spotify.resume();
+  else if (spotUri === OPUS_SONG && !started) {
+    if (spotify.playFromStart) spotify.playFromStart();
+    else { spotify.play(); setTimeout(() => { if (spotUri === OPUS_SONG) spotify.seek(0); }, 250); }
+  }
+  else spotify.play();
+}
+function updateLinks() {
+  const id = playing, show = id && canPlay();
+  if (!show) { set('#links', ''); return; }
+  const hideMeta = s?.phase === 'q' && veiled();
+  const isLobbyOpus = ['lobby', 'ready'].includes(s?.phase) && id === OPUS_SONG;
+  const extra = isLobbyOpus
+    ? `<span class="small"><b>Opvarmning:</b> Eric Prydz – Opus</span>`
+    : hideMeta || isFile(id) ? '' : `<span class="small"><a href="spotify:track:${id}">Åbn i Spotify-appen</a> · <a href="https://open.spotify.com/track/${id}" target="_blank" rel="noopener">Åbn i browseren</a></span>`;
+  const lockSpot = previewMode && !isFile(id);
+  $('#spotlock').hidden = !lockSpot;
+  set('#links', `<div class="row"><button data-do="play" ${lockSpot ? 'disabled' : ''}></button><button data-do="zero" ${lockSpot ? 'disabled' : ''}>Fra starten</button>${extra}</div>`);
+  label();
+}
+// Indlæs først en sang, når værten har valgt spørgsmålet. Et tidligt ready
+// fra en anden sang må aldrig forbruge den ventende afspilning.
+window.onSpotifyIframeApiReady = api => api.createController($('#spot'), { width: '100%', height: 152 }, c => {
+  spotify = c;
+  c.iframeElement?.removeAttribute('loading'); // må ikke være lazy, når afspilleren starter skjult
+  if (spot !== file) spotUri = '';
+  c.addListener('ready', () => {
+    if (spot !== c || !spotUri || !canPlay()) return;
+    spotReady = true;
+    loading = 0;
+    if (wantPlay && !s.ev) { wantPlay = false; playSpotify(); }
+  });
+  c.addListener('playback_started', e => {
+    if (spot !== c || !spotUri || (e.data?.playingURI && e.data.playingURI !== uri(spotUri))) return;
+    spotReady = true;
+    loading = 0;
+    if (s?.ev || !canPlay()) { c.pause(); return; }
+    if (waiting) watchProgress(8000);
+  });
+  c.addListener('error', e => {
+    if (!e.data?.playingURI || e.data.playingURI === uri(spotUri)) playbackFailed();
+  });
   c.addListener('playback_update', e => {
-    const { isPaused, position, duration } = e.data; if (spot !== c || Date.now() < loading) return; // sen besked fra den forrige sang
-    if (!isPaused) started = true; isPlaying = !isPaused; label();
-    if (seekTo && isPlaying && duration && (position || duration < 40000)) { if (duration < 40000) c.seek(0); else if (position < seekTo * 1000 - 2000) c.seek(seekTo); seekTo = 0; } // reserve, hvis afspilleren overser starttiden. 30-sekunders smagsprøver er allerede klippet
+    const { isPaused, isBuffering, position, duration, playingURI } = e.data;
+    if (spot !== c || !spotUri) return;
+    if (playingURI && playingURI !== uri(spotUri)) return;
+    if (!playingURI && Date.now() < loading) return;
+    spotReady = true;
+    loading = 0;
+    if (s?.ev || !canPlay()) {
+      if (!isPaused && !isBuffering) c.pause();
+      return;
+    }
+    if (duration > 0) {
+      const isPrev = duration < 40000;
+      if (previewMode !== isPrev) { previewMode = isPrev; updateLinks(); if (s?.phase === 'lobby') paint(); }
+      if (isPrev) {
+        if (!isPaused || isBuffering) c.pause();
+        resetProgress(); wantPlay = isPlaying = started = false; label();
+        return;
+      }
+    }
+    if (!spotifyVerified && spotUri === OPUS_SONG && duration >= 40000 && !isPaused && !isBuffering && position > 0) {
+      spotifyVerified = true;
+      if (s?.phase === 'lobby') paint();
+    }
+    if (spotUri === OPUS_SONG && !isPaused && !isBuffering && duration >= 40000) {
+      if (!opusStartedAt && position > 0) opusStartedAt = Date.now();
+      if (position > 4000 && (!opusStartedAt || Date.now() - opusStartedAt < 4000)) {
+        c.seek(0); lastPosition = -1;
+      }
+    }
+    // Spring til starttid på fulde sange, når afspilleren faktisk er i gang (ikke mens den buffer).
+    if (seekTo && duration >= 40000 && !isPaused && !isBuffering) {
+      if (position < seekTo * 1000 - 2000) { c.seek(seekTo); lastPosition = -1; }
+      seekTo = 0;
+    } else if (seekTo && duration > 0 && duration < 40000) {
+      seekTo = 0;
+    }
+    // Hvis en smagsprøve (<40 s) blev låst på duration pga. ?t=start, genindlæs uden ?t= én gang.
+    if (duration > 0 && duration < 40000 && position >= duration && !started && waiting && !retriedStart) {
+      retriedStart = true;
+      spotReady = false;
+      wantPlay = true;
+      watchProgress(10000);
+      if (c.iframeElement?.src) {
+        const u = new URL(c.iframeElement.src);
+        u.searchParams.delete('t');
+        c.iframeElement.src = u.href;
+      } else { c.seek(0); c.play(); }
+      return;
+    }
+    // Et nyt embed kan melde pause, inden den første afspilning begynder.
+    if (isPaused && (waiting || stalled) && !isPlaying) return;
+    if (isPaused || (duration > 0 && position >= duration)) {
+      resetProgress();
+      isPlaying = false;
+      if (duration > 0 && position >= duration) started = false;
+    } else if (!isBuffering && position > lastPosition) {
+      started = isPlaying = true;
+      waiting = stalled = false;
+      watchProgress(8000);
+    } else if (!isBuffering && isPlaying && position === lastPosition && position > 0) {
+      // Behold isPlaying ved identisk position uden at nulstille stall-timeren.
+    } else if (!stalled && (isBuffering || !isPlaying)) {
+      if (!waiting) watchProgress(8000);
+      waiting = true;
+      isPlaying = false;
+    }
+    lastPosition = position ?? 0;
+    label();
   });
   embed();
 });
 document.head.append(Object.assign(document.createElement('script'), { src: 'https://open.spotify.com/embed/iframe-api/v1', async: true }));
-const label = () => { for (const b of document.querySelectorAll('[data-do=play]')) b.textContent = isPlaying ? 'Pause' : started ? 'Fortsæt sangen' : 'Tryk for at afspille'; };
-function hush() { if (isPlaying || wantPlay) { was = true; wantPlay = false; isPlaying = false; spot?.pause(); label(); } } // værten går videre: stop musikken med det samme
+const label = () => { if (isPlaying) music.finish(); for (const b of document.querySelectorAll('[data-do=play]')) b.textContent = !spot ? 'Spotify ikke klar' : stalled ? 'Prøv Spotify igen' : waiting ? 'Henter lyd …' : isPlaying ? 'Pause' : started ? 'Fortsæt sangen' : 'Tryk for at afspille'; };
+function hush() { if (isPlaying || wantPlay || waiting) { resetProgress(); was = true; wantPlay = false; isPlaying = false; pauseSpot(); label(); } } // værten går videre: stop musikken med det samme
 function embed() {
-  const id = playing, show = id && s?.phase === 'q'; $('#player').hidden = !show; if (!show) { if (isPlaying) spot?.pause(); isPlaying = resume = was = wantPlay = false; spotUri = ''; set('#links', ''); return; }
-  const next = isFile(id) ? file : spotify; if (spot !== next) { spot?.pause(); spot = next; }
-  if (spot && spotUri !== id) { spotUri = id; spot.pause(); isPlaying = started = was = false; seekTo = s.songs.find(x => x.song.src === id)?.song.start ?? 0; loading = Date.now() + 4000; wantPlay = !s.ev; setTimeout(() => spotUri === id && spot.loadUri(uri(id), false, seekTo), 120); }
-  $('#spotwrap').hidden = isFile(id); $('#spotwrap').className = veiled() ? 'veil' : '';
-  set('#links', `<div class="row"><button data-do="play"></button><button data-do="zero">Fra starten</button>${veiled() || isFile(id) ? '' : `<span class="small"><a href="spotify:track:${id}">Åbn i Spotify-appen</a> · <a href="https://open.spotify.com/track/${id}" target="_blank" rel="noopener">Åbn i browseren</a> · Hører du kun 30 sekunder? <a href="https://accounts.spotify.com/login" target="_blank" rel="noopener">Log ind på Spotify</a> og genindlæs siden.</span>`}</div>`); label();
+  const id = playing, show = id && canPlay(); $('#player').hidden = !show; if (!show) { if (isPlaying || waiting) pauseSpot(); resetProgress(); isPlaying = resume = was = wantPlay = false; spotUri = ''; set('#links', ''); return; }
+  const next = isFile(id) ? file : spotify; if (spot !== next) { pauseSpot(); spot = next; }
+  if (spot && spotUri !== id) {
+    resetProgress();
+    if (spotUri && spot === file) file.pause();
+    spotUri = id;
+    isPlaying = started = was = retriedStart = false; opusStartedAt = 0;
+    seekTo = id === OPUS_SONG ? 0 : (s.songs.find(x => x.song.src === id)?.song.start ?? 0);
+    loading = Date.now() + 4000;
+    wantPlay = !s.ev;
+    if (spot === spotify) {
+      spotReady = false;
+      if (wantPlay) { waiting = true; watchProgress(10000); }
+      // Indlæs direkte på sangens starttid (det mest genkendelige sted), medmindre Spotify allerede er i smagsprøve-tilstand.
+      spot.loadUri(uri(id), false, previewMode ? 0 : seekTo);
+    } else {
+      spot.loadUri(uri(id), false, seekTo);
+    }
+  }
+  $('#spotwrap').hidden = isFile(id); $('#spotwrap').className = s?.phase === 'q' && veiled() ? 'veil' : '';
+  updateLinks();
 }
 setInterval(() => { if (s?.final?.stage === 'tie' && s.final.due && net.now() > s.final.due + 1000) net.send({ t: 'poke' }); if (s?.quiz?.ends && !s.ev && net.now() > s.quiz.ends + 1000) net.send({ t: 'poke' }); const e = s?.ev; if (e && (e.until && net.now() > e.until + 1200 || !e.scr && net.now() > e.at + 17000 || e.scr?.bomb || e.stage === 'open')) net.send({ t: 'poke' }); }, 2000);
 
-function event() { // et kort, Desertøren eller Muldvarperne er i gang
+function event() { // et kort er i gang
   const e = s.ev, k = e && e.id + e.stage + (e.scr?.q ?? '') + (e.scr?.head ?? '') + (e.w?.at ?? '');
-  if (!e) { if (evKey) { evKey = null; unmount($('#ev')); $('#evbar').hidden = true; sound?.stop(); sound = null; if (resume && s.phase === 'q' && spotUri === src()) started ? spot.resume() : (started = true, spot.play()); resume = false; } return false; }
-  if (isPlaying || was || wantPlay) { resume = !e.pause; if (isPlaying) spot?.pause(); isPlaying = was = wantPlay = false; }
+  if (!e) { if (evKey) { evKey = null; unmount($('#ev')); $('#evbar').hidden = true; sound?.stop(); sound = null; if (resume && s.phase === 'q' && spotUri === src()) spot === spotify ? (spotReady ? playSpotify() : (wantPlay = true, waiting = true, watchProgress(10000), label())) : file.play(); resume = false; } return false; }
+  if (isPlaying || was || wantPlay || waiting) { resume = !e.pause; if (isPlaying || waiting) pauseSpot(); resetProgress(); isPlaying = was = wantPlay = false; }
   if (e.scr) {
     closeShow2(); mount($('#ev'), e, net.now, null);
     if (evKey !== k) { const old = sound; sound = new Sound(); old?.stop(); sound.play(sounds(e), Math.max(0, (net.now() - e.at) / 1000)); }
-  } else { unmount($('#ev')); e.stage === 'draw' ? openShow('d' + e.id, c => cardDraw(c, e, net.now), cardEvents(e), e.at) : openShow('s' + e.w.at, c => wheel(c, e.w, net.now), wheelEvents(e.w), e.w.at); }
+  } else { unmount($('#ev')); e.stage === 'draw' ? openShow('d' + e.id, c => cardDraw(c, e, net.now), cardEvents(e), e.at) : e.stage === 'raket' ? openShow('r' + e.raket.at, c => raket(c, e.raket, net.now), raketEvents(e.raket), e.raket.at) : e.stage === 'sandorm' ? openShow('o' + e.sandorm.at, c => sandorm(c, e.sandorm, net.now), sandormEvents(e.sandorm), e.sandorm.at) : openShow('s' + e.w.at, c => wheel(c, e.w, net.now), wheelEvents(e.w), e.w.at); }
   const at = e.scr?.bomb ? e.scr.figs[0]?.id : null; if (at && bombAt && at !== bombAt) sound?.play([[0, 'whoosh', 0.35], [0.3, 'scratch']], 0); bombAt = at; // bomben skifter hænder
+  const bk = e.scr?.bid ? e.id + ':' + e.scr.bid.n : null; if (bk && bk !== bidKey) sound?.play([[0, 'boom'], [0.05, 'whoosh', 0.3], [0.12, 'coin'], [0.22, 'coin'], [0.28, 'chord', 392 + Math.min(220, e.scr.bid.n * 28), 0.35]], 0); bidKey = bk; // nyt auktionsbud
   evKey = k; $('#evbar').hidden = false; set('#bar', '');
-  set('#evbar', (e.stage === 'done' ? btn(e.pause ? 'Videre' : s.phase === 'review' ? 'Klar til vinderne' : 'Fortsæt quizzen', { t: 'evnext' }, 'main big') : btn('Spring over', { t: 'evskip' })) + (s.undo ? btn('Fortryd', { t: 'undo' }) : ''));
+  set('#evbar', (e.stage === 'rules' ? btn('Fortsæt', { t: 'rulesnext', id: e.id }, 'main big') : e.stage === 'done' ? btn(e.pause ? 'Videre' : s.phase === 'review' ? 'Klar til vinderne' : 'Fortsæt quizzen', { t: 'evnext' }, 'main big') : btn('Spring over', { t: 'evskip' })) + (s.undo ? btn('Fortryd', { t: 'undo' }) : ''));
   return true;
 }
 function closeShow2() { stopShow?.(); stopShow = null; showKey = null; show.hidden = true; }
 
 $('#mast').innerHTML = mast('Redaktionen', 'Gamemaster');
 let songKey;
-function render() { paint(); theatre(); }
+function render() {
+  $('#present').hidden = false;
+  if (playing !== OPUS_SONG) music.update(s); else music.finish();
+  moleFx(s?.molePing, () => { sound ??= new Sound(); sound.play([[0, 'whoosh', 0.45], [0.14, 'coin'], [0.28, 'coin']], 0); }, onStage());
+  paint(); theatre(); intro(s, net.now); publish();
+}
 function paint() {
   const team = id => s.teams.find(t => t.id === id), news = id => s.songs.find(x => x.id === id);
   if (trial) { if (s.phase === 'lobby' || s.phase === 'final') return side(); trial = false; }
   side(); if (event()) return;
   if (s.phase === 'final') {
-    playing = null; embed();
     const over = net.now() > s.final.at + FINALE_END * 1000;
     if (closed !== s.final.at) {
+      playing = null; embed();
       openShow('f' + s.final.at, c => finale(c, s.final, net.now, () => setTimeout(render)), finaleEvents(s.final), s.final.at);
       set('#bar', over ? '<button data-do="closeshow" class="main">Vis resultater</button>' : '');
       if (!over) return;
     }
     const st = f => f.stabs?.find(x => net.now() < x.at + sceneEnd(x) * 1000), stab = st(s.final); // bus og rygstik vises før resultatet
-    if (stab) { closed = s.final.at; set('#bar', ''); openShow('k' + stab.at, c => sceneRun(c, stab, net.now, () => setTimeout(render)), sceneEvents(stab), stab.at); return; }
+    if (stab) { playing = null; embed(); closed = s.final.at; set('#bar', ''); openShow('k' + stab.at, c => sceneRun(c, stab, net.now, () => setTimeout(render)), sceneEvents(stab), stab.at); return; }
     if (showKey?.[0] === 'k') closeShow();
+    playing = s.final.stage === 'done' ? WINNER_SONG : null; embed();
     return results();
   }
-  closeShow();
+  if (s.phase !== 'ready') closeShow();
   if (s.phase === 'lobby') {
-    playing = null; embed();
+    playing = OPUS_SONG; embed();
+    const heads = s.teams.reduce((a, t) => a + t.members.length, 0);
+    if (heads > lobbyHeads) { lobbyHeads = heads; autoPlayOpus(); }
     const cats = [...new Set(s.songs.map(x => x.cat))], on = s.songs.length - s.off.length;
-    set('#top', `<p>Gå til <b>${esc(location.host)}/nytår</b> og skriv koden</p><div class="field">${letters(s.code)}</div><div class="row">${btn(`Start spillet (${on} sange)`, { t: 'start' }, 'main')}<a href="/spil/demo.html" target="_blank">Prøv animationerne</a></div>${onStage() ? '' : roomBox()}`);
+    const spotBox = spotifyVerified
+      ? `<div style="background:#7fe0b0;border:3px solid #141414;padding:8px 12px;margin:10px 0"><b>Spotify er klar!</b> <i>Opus</i> spiller indtil 1. sang.</div>`
+      : skipSpotify
+      ? `<div style="background:#e0ddd3;border:3px solid #141414;padding:8px 12px;margin:10px 0"><b>Spiller uden Spotify</b> · <a href="https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F" target="_blank" rel="noopener">Log ind på Spotify ↗</a></div>`
+      : previewMode
+      ? ''
+      : `<div style="background:#ffd21f;border:3px solid #141414;padding:10px 12px;margin:10px 0"><b>Start musikken før spillet:</b> <a href="https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F" target="_blank" rel="noopener"><b>Log ind på Spotify ↗</b></a> og tryk <b>Play</b> på <i>Opus</i> herover. <button type="button" data-do="skipspot" class="small" style="margin-left:8px">Fortsæt uden Spotify</button></div>`;
+    const canStart = spotifyVerified || skipSpotify;
+    const startBtn = `<button class="main" data-m='${esc(JSON.stringify({ t: 'start' }))}' ${canStart ? '' : 'disabled title="Få først Eric Prydz – Opus til at spille på Spotify (eller tryk Fortsæt uden Spotify)"'}>Start spillet (${on} sange)</button>`;
+    set('#top', `<p>Spilkode</p><div class="field">${letters(s.code)}</div>${spotBox}<div class="row">${mixButton()}${startBtn}<a href="/spil/demo.html" target="_blank">Prøv animationerne</a></div>${onStage() ? '' : roomBox()}`);
     if (hidden()) { set('#app', `<p>${peekBtn()}</p>`); return; }
     const openCats = [...document.querySelectorAll('#app details')].map(d => d.open);
     set('#app', `<div class="row">${s.big ? peekBtn() : ''}</div><h2>Nyheder med i spillet</h2>` + cats.map(c => {
@@ -176,12 +459,25 @@ function paint() {
     document.querySelectorAll('#app details').forEach((d, i) => { d.open = !!openCats[i]; });
     return;
   }
-  if (s.phase === 'ready') { playing = null; embed(); set('#top', `<div class="field">${letters('Gør jer klar')}</div><p class="big">${s.muld ? 'Kig på jeres telefon, og hold den for jer selv.' : 'Første sang er på vej.'}</p>${btn('Første sang', { t: 'next' }, 'main big')}`); set('#app', ''); return; }
+  lobbyHeads = 0; manualPause = false;
+  if (s.phase === 'ready') {
+    playing = OPUS_SONG; embed();
+    const mixing = s.mixAt && net.now() < s.mixAt + MIX_END * 1000;
+    if (mixing) {
+      set('#bar', '');
+      openShow('mix' + s.mixAt, c => mixAnim(c, { at: s.mixAt, teams: s.teams }, net.now, () => setTimeout(render)), mixEvents(), s.mixAt);
+    } else {
+      closeShow();
+    }
+    set('#top', `<div class="field">${letters('Gør jer klar')}</div><p class="big">${s.muld ? 'Kig på jeres telefon, og hold den for jer selv.' : 'Første sang er på vej.'}</p>${btn('Første sang', { t: 'next' }, 'main big')}`);
+    set('#app', '');
+    return;
+  }
   const table = id => {
     const a = Object.entries(s.answers[id] || {}).sort((x, y) => x[1].ts - y[1].ts), t0 = a[0]?.[1].ts;
     if (!a.length) return '<p class="muted">Ingen svar.</p>';
     return `<table>${a.map(([tid, x]) => `<tr><td>${icons(team(tid))} ${esc(team(tid)?.name ?? '?')}<br><span class="muted">${x.ts === t0 ? 'først' : '+' + ((x.ts - t0) / 1000).toFixed(1) + ' s'}</span></td><td class="big">${esc(x.text)}</td>
-      <td class="g">${[[0, 'Forkert'], [1, 'Rigtigt']].map(([v, l]) => btn(l, { t: 'grade', song: id, team: tid, v }, x.grade === v ? 'on' : '')).join(' ')}</td>${s.big ? '' : `<td>${points(s.scores[tid]?.rows[id]?.pts ?? 0)}${s.scores[tid]?.rows[id]?.first ? '<br><span class="muted">hurtigst</span>' : ''}</td>`}</tr>`).join('')}</table>`;
+      <td class="g">${(news(id).trend ? [[1, '1. plads'], [0.75, '2. plads'], [0.5, '3. plads'], [0.25, '4. plads'], [0, 'Ingen point']] : [[0, 'Forkert'], [1, 'Rigtigt']]).map(([v, l]) => btn(l, { t: 'grade', song: id, team: tid, v }, x.grade === v ? 'on' : '')).join(' ')}</td>${s.big ? '' : `<td>${points(s.scores[tid]?.rows[id]?.pts ?? 0)}${s.scores[tid]?.rows[id]?.first ? '<br><span class="muted">hurtigst</span>' : ''}</td>`}</tr>`).join('')}</table>`;
   };
   if (s.phase === 'q') {
     const id = s.order[s.cur], x = news(id), got = Object.keys(s.answers[id] || {}).length;
@@ -190,13 +486,15 @@ function paint() {
     set('#top', hid ? `<p><b>Sang ${s.n} af ${s.total}</b> &nbsp; Kode ${s.code}</p><div class="field" style="--field:${FIELD[x.cat]}">${letters(x.cat)}${x.sub ? `<span class="sub">${esc(x.sub)}</span>` : ''}</div><h1>${esc(x.ask)}</h1>${veiled() ? '' : facit}`
       : `<p><b style="background:${FIELD[x.cat]};padding:4px 10px">${esc(x.cat)}${x.sub ? ' · ' + esc(x.sub) : ''}</b> &nbsp; Sang ${s.n} af ${s.total} &nbsp; Kode ${s.code}</p><h1>${esc(x.ask)}</h1>${facit}`);
     const done = s.teams.filter(t => s.answers[id]?.[t.id]);
-    set('#app', `<div class="row"><b>${got} af ${s.teams.length} har svaret</b>${nextBtn}</div>${s.quiz && !hid ? `<p class="small">${s.quiz.opts.map((o, i) => `${'ABCD'[i]}: ${o === x.opts[0] ? `<b>${esc(o)}</b>` : esc(o)}`).join('<br>')}</p>` : ''}
+    const upcoming = !hid && !s.big && news(s.order[s.cur + 1]);
+    set('#app', `<div class="row"><b>${got} af ${s.teams.length} har svaret</b>${nextBtn}</div>${s.quiz && !hid ? `<p class="small">${s.quiz.opts.map((o, i) => `${'ABCD'[i]}: ${o === x.opts[0] ? `<b>${esc(o)}</b>` : esc(o)}${x.trend ? ` · ${x.opts.indexOf(o) + 1}. plads` : ''}`).join('<br>')}</p>` : ''}
+      ${upcoming ? `<p class="small"><b>Næste sang</b> · ${esc(upcoming.song.title)} – ${esc(upcoming.song.artist)}</p>` : ''}
       <div class="row small" style="margin:14px 0">${peekBtn()}${s.undo ? btn(`Fortryd: ${esc(s.undo)}`, { t: 'undo' }) : ''}${s.deck.length ? `<select id="kort" aria-label="Udløs et kort nu"><option value="">Udløs et kort …</option>${s.deck.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select>` : ''}</div>${hid ? `<div class="row big">${done.map(t => `<span>${icons(t)} ${esc(t.name)}</span>`).join('')}</div>` : table(id)}`);
     return;
   }
   playing = null; embed(); songKey = null;
   const seen = s.order.filter(i => s.seen.includes(i));
-  set('#top', `${s.big ? `<p>${peekBtn()}</p>` : ''}<h1>Gennemgang</h1><p>Her er alle spørgsmål og svar.</p>${s.pending ? btn('Vis de sidste afsløringer', { t: 'announce' }, 'main big') : s.moleEnd ? btn('Afslør muldvarperne', { t: 'announce' }, 'main big') : btn('Announce winners', { t: 'announce' }, 'main big')}`);
+  set('#top', `${s.big ? `<p>${peekBtn()}</p>` : ''}<h1>Gennemgang</h1><p>Her er alle spørgsmål og svar.</p>${s.pending ? btn('Vis de sidste afsløringer', { t: 'announce' }, 'main big') : s.moleEnd ? btn('Afslør muldvarpen', { t: 'announce' }, 'main big') : btn('Announce winners', { t: 'announce' }, 'main big')}`);
   set('#app', seen.map((id, i) => `<h2>${i + 1}. ${esc(news(id).news)}</h2><p class="muted">${esc(news(id).cat)}${news(id).sub ? ' · ' + esc(news(id).sub) : ''} · ${esc(news(id).ask)} · ${esc(news(id).song.title + ' – ' + news(id).song.artist)}</p>${table(id)}`).join(''));
 }
 
@@ -206,11 +504,18 @@ function results() {
   set('#app', `<h2>Stilling</h2><table>${f.teams.map(t => `<tr><td>${f.teams.findIndex(x => x.score === t.score) + 1}</td><td>${icons(t)} ${esc(t.name)}</td><td>${points(t.score)}</td></tr>`).join('')}</table>`);
 }
 
-const roomBox = () => `<fieldset class="room"><legend>Hvem kan se denne skærm?</legend><label class="line"><input type="radio" name="room" value="big" ${s.big ? 'checked' : ''}> <b>Alle, den er på storskærm.</b> Point vises aldrig, og facit er skjult, til du trykker Vis.</label><label class="line"><input type="radio" name="room" value="me" ${s.big ? '' : 'checked'}> <b>Kun mig.</b> Spillerne følger det hele på telefonen.</label></fieldset><fieldset class="room"><legend>Hvad skal med?</legend><label class="line"><input type="checkbox" name="til" value="kort" ${s.kort ? 'checked' : ''}> <b>Kort.</b> Et overraskelseskort hver 2.-4. sang, og Desertøren. Kort, der kræver flere på holdet, springes over, hvis alle spiller alene.</label><label class="line"><input type="checkbox" name="til" value="muld" ${s.muld ? 'checked' : ''}> <b>Muldvarper.</b> Et hemmeligt hold med et hemmeligt ord.</label><label class="line"><input type="checkbox" name="til" value="stik" ${s.stik ? 'checked' : ''}> <b>Rygstik.</b> Vinderne kan til sidst stikke deres hold i ryggen og løbe med præmien.</label><p class="muted">Slå det hele fra for en ren musikquiz.</p></fieldset><fieldset class="room"><legend>Prøv animationerne</legend><div class="row">${Object.entries(TRIALS).map(([k, n]) => `<button data-do="stik" data-k="${k}">${n}</button>`).join('')}</div><p class="muted">Kun på denne skærm. Holdene mærker det ikke.</p></fieldset>`;
+const screenBox = () => `<fieldset class="room"><legend>Hvem kan se denne skærm?</legend><label class="line"><input type="radio" name="room" value="big" ${s.big ? 'checked' : ''}> <b>Vis på denne skærm.</b> Point vises aldrig, og facit er skjult, til du trykker Vis.</label><label class="line"><input type="radio" name="room" value="me" ${s.big ? '' : 'checked'}> <b>Kun mig.</b> Styr spillet her, og åbn storskærmen i et separat vindue.</label></fieldset>`;
+const mixButton = () => '';
+const roomBox = () => screenBox() + `<fieldset class="room"><legend>Hvad skal med?</legend><label class="line"><input type="checkbox" name="til" value="kort" ${s.kort ? 'checked' : ''}> <b>Kort.</b> Op til 11 overraskelseskort i løbet af quizzen. Kort, der kræver flere på holdet, springes over, hvis alle spiller alene.</label><label class="line"><input type="checkbox" name="til" value="muld" ${s.muld ? 'checked' : ''}> <b>Muldvarpen.</b> Et hemmeligt hold med et hemmeligt ord (+250 point pr. gang).</label><label class="line"><input type="checkbox" name="til" value="stik" ${s.stik ? 'checked' : ''}> <b>Rygstik.</b> Vinderne kan til sidst stikke deres hold i ryggen og løbe med præmien.</label><p class="muted">Slå det hele fra for en ren musikquiz.</p></fieldset><fieldset class="room"><legend>Prøv animationerne</legend><div class="row">${Object.entries(TRIALS).map(([k, n]) => `<button data-do="stik" data-k="${k}">${n}</button>`).join('')}</div><p class="muted">Kun på denne skærm. Holdene mærker det ikke.</p></fieldset>`;
+const moleBox = () => {
+  if (!s.mole || noPts() || !['ready', 'q'].includes(s.phase)) return '';
+  const m = s.mole;
+  return `<fieldset class="room" style="border:2px solid #141414;padding:10px 12px;background:#fff9db"><legend>Muldvarp (kun dig)</legend><p style="margin:0 0 6px"><b>Hold:</b> ${esc(m.teamName)}<br><b>Hemmeligt ord:</b> <span style="background:#ffd21f;padding:1px 6px;font-weight:800">"${esc(m.word)}"</span><br><b>Pulje:</b> ${points(m.pts)} point (${m.n}/${m.max})${m.open && !m.solved && !m.paid ? `<br><b>Anklager:</b> ${m.votes}/${m.voters} hold (flertal: ${m.need})` : ''}${m.solved || m.paid ? ' · <b>Afsløret!</b>' : ''}</p>${m.solved || m.paid ? '' : `<div class="row">${btn('+250 point (ord sagt)', { t: 'mole' }, 'main')}${m.n > 0 ? btn('−250', { t: 'moleminus' }) : ''}${btn('Afslør muldvarpen', { t: 'moleexpose' })}</div>`}</fieldset>`;
+};
 function side() {
   if ($('#side').contains(document.activeElement) && document.activeElement.tagName === 'SELECT') document.activeElement.blur();
-  set('#side', `${sure ? `<div class="sure"><p><b>${esc(sure.text)}</b></p>${btn(sure.yes ?? 'Ja', sure.m, 'main')} <button data-do="nosure">${sure.yes ? 'Nej, spil videre' : 'Nej'}</button></div>` : ''}${onStage() && s.phase === 'lobby' ? roomBox() + '<p><button data-do="peek">Vælg sange (viser nyhederne)</button></p>' : ''}<h2>Hold (${s.teams.length})</h2><p class="muted">${s.big ? 'Point er skjult på storskærm.' : 'Holdene ser kun deres egne point.'}</p>${s.teams.map(t => `<div><p><b>${esc(t.name)}</b> ${t.online ? '' : '<span class="err">offline</span>'} ${noPts() ? '' : '· ' + points(s.scores[t.id].score)} ${s.phase === 'final' ? '' : `<button data-ask='${esc(JSON.stringify({ m: { t: 'kick', team: t.id }, text: `Fjern holdet ${t.name}? Dets svar og point forsvinder.` }))}'>Fjern</button>`}${t.online || s.phase === 'final' ? '' : s.reopen.includes(t.id) ? ' <span class="muted">Venter på ny telefon</span>' : ' ' + btn('Ny telefon', { t: 'reopen', team: t.id })}</p>
-    ${t.members.map(m => `<div class="row">${ico(m.char)} ${esc(m.name)} ${s.phase !== 'final' ? `<select data-member="${m.id}" aria-label="Skift hold for ${esc(m.name)}"><option value="">Skift hold …</option>${s.teams.filter(o => o !== t).map(o => `<option value="move:${o.id}">Flyt til ${esc(o.name)}</option>` + o.members.map(q => `<option value="swap:${q.id}">Byt med ${esc(q.name)}</option>`).join('')).join('')}<option value="leave:">Går hjem</option></select>` : ''}</div>`).join('')}</div>`).join('') || '<p>Venter på spillere …</p>'}
+  set('#side', `${sure ? `<div class="sure"><p><b>${esc(sure.text)}</b></p>${btn(sure.yes ?? 'Ja', sure.m, 'main')} <button data-do="nosure">${sure.yes ? 'Nej, spil videre' : 'Nej'}</button></div>` : ''}${moleBox()}${onStage() && s.phase === 'lobby' ? roomBox() + '<p><button data-do="peek">Vælg sange (viser nyhederne)</button></p>' : ''}${['ready', 'q', 'review'].includes(s.phase) ? screenBox() : ''}<h2>${s.individual && !s.mixed ? 'Spillere' : 'Hold'} (${s.teams.length})</h2>${s.individual && s.phase === 'lobby' ? '<p>Én telefon pr. spiller. Holdene blandes automatisk, når du trykker Start spillet.</p>' : ''}<p class="muted">${s.big ? 'Point er skjult på storskærm.' : 'Holdene ser kun deres egne point.'}</p>${s.teams.map(t => `<div><p><b>${esc(t.name)}</b> ${t.online ? '' : '<span class="err">offline</span>'} ${noPts() ? '' : '· ' + points(s.scores[t.id].score)} ${s.phase === 'final' ? '' : `<button data-ask='${esc(JSON.stringify({ m: { t: 'kick', team: t.id }, text: `Fjern holdet ${t.name}? Dets svar og point forsvinder.` }))}'>Fjern</button>`}</p>
+    ${t.members.map(m => `<div class="row">${ico(m.char)} ${esc(m.name)} ${s.individual && s.phase !== 'final' && !s.connected.includes(m.id) ? s.reopen.includes(m.id) ? 'Venter på ny telefon' : btn('Ny telefon', { t: 'reopen', team: m.id }) : ''} ${s.phase !== 'final' ? `<select data-member="${m.id}" aria-label="Skift hold for ${esc(m.name)}"><option value="">Skift hold …</option>${s.teams.filter(o => o !== t).map(o => `<option value="move:${o.id}">Flyt til ${esc(o.name)}</option>` + o.members.map(q => `<option value="swap:${q.id}">Byt med ${esc(q.name)}</option>`).join('')).join('')}<option value="leave:">Går hjem</option></select>` : ''}</div>`).join('')}</div>`).join('') || '<p>Venter på spillere …</p>'}
     ${s.phase === 'q' && !hidden() ? `<h2>Gå tilbage til</h2>${s.order.map((id, i) => s.seen.includes(id) && i !== s.cur ? btn(`${i + 1}. ${esc(s.songs.find(x => x.id === id).news)}`, { t: 'goto', i }) : '').join(' ')}<p>${btn('Stop her og gå til gennemgang', { t: 'review' })}</p>` : ''}
     ${onStage() && s.phase === 'q' && s.deck.length ? `<h2>Kort</h2><select id="kort" aria-label="Udløs et kort nu"><option value="">Udløs et kort …</option>${s.deck.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select>` : ''}${onStage() && s.phase === 'q' ? `<p>${btn('Stop her og gå til gennemgang', { t: 'review' })}</p>` : ''}
     <p class="slut"><button data-ask='${esc(JSON.stringify({ m: { t: 'end' }, yes: 'Ja, afslut spillet', text: 'Er du sikker på, at du vil afslutte spillet? Alle hold, svar og point bliver slettet, og det kan ikke fortrydes.' }))}'>Afslut spillet og start forfra</button></p>`);
@@ -220,24 +525,25 @@ let stopScene, idle;
 const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {});
 function look() { // det, scenen tegner efter
   if (!s) return null; const q = s.phase === 'q', id = s.order[s.cur], x = q && s.songs.find(y => y.id === id);
-  return { phase: s.phase, key: s.phase + (q ? s.n : ''), n: s.n, total: s.total, code: s.code, host: location.host, join: `${location.origin}/nytaar?k=${s.code}`, cat: x?.cat, sub: x?.sub, ask: x?.ask, news: x?.news, song: x?.song, color: q ? FIELD[x.cat] : s.phase === 'ready' ? '#ff8a1f' : s.phase === 'review' ? '#ff9ec4' : '#ffd21f', teams: s.teams, done: new Set(q ? s.teams.filter(t => s.answers[id]?.[t.id]).map(t => t.id) : []), open: s.open, playing: isPlaying, cue: !!cue || wantPlay, now: net.now(), quiz: s.quiz, kort: s.kort, muld: s.muld };
+  return { phase: s.phase, key: s.phase + (q ? s.n : ''), n: s.n, total: s.total, code: s.code, waiting: s.individual && !s.mixed, join: `${location.origin}/nytaar?k=${s.code}`, cat: x?.cat, sub: x?.sub, ask: x?.ask, news: x?.news, song: x?.song, color: q ? FIELD[x.cat] : s.phase === 'ready' ? '#ff8a1f' : s.phase === 'review' ? '#ff9ec4' : '#ffd21f', teams: s.teams, done: new Set(q ? s.teams.filter(t => s.answers[id]?.[t.id]).map(t => t.id) : []), open: s.open, playing: isPlaying, cue: !!cue || wantPlay, now: net.now(), quiz: s.quiz, kort: s.kort };
 }
 function theatre() {
   const on = onStage() && !s.ev && ['lobby', 'ready', 'q', 'review'].includes(s.phase); document.body.classList.toggle('scene', on); $('main').inert = on; $('#scene').hidden = $('#dock').hidden = !on;
   if (!on) { stopScene?.(); stopScene = null; return; }
   stopScene ??= scene($('#scene'), look, () => s?.phase === 'q' && !s.ev && document.querySelector('#dock [data-do=play]')?.click());
-  const q = s.phase === 'q', main = q && s.quiz && s.open ? btn('Vis svaret', { t: 'close' }, 'main go') : q ? btn(s.n === s.total ? 'Til gennemgang' : 'Næste sang', { t: 'next' }, 'main go') : s.phase === 'ready' ? btn('Første sang', { t: 'next' }, 'main go') : s.phase === 'lobby' ? btn(`Start spillet (${s.songs.length - s.off.length} sange)`, { t: 'start' }, 'main') : btn(s.pending ? 'Vis de sidste afsløringer' : s.moleEnd ? 'Afslør muldvarperne' : 'Announce winners', { t: 'announce' }, 'main');
-  set('#dock', `${q ? '<button data-do="play"></button><button data-do="zero">Fra starten</button>'  : ''}${s.undo ? btn('Fortryd', { t: 'undo' }) : ''}${q || s.phase === 'review' ? `<button data-do="peek">${q ? 'Vis facit' : 'Ret svarene'}</button>` : ''}<button data-do="menu">${s.phase === 'lobby' ? 'Hold og indstillinger' : s.kort ? 'Hold og kort' : 'Hold'}</button><button data-do="fullscreen">Fuldskærm</button>${main}`); label();
+  const q = s.phase === 'q', main = q && s.quiz && s.open ? btn('Vis svaret', { t: 'close' }, 'main go') : q ? btn(s.n === s.total ? 'Til gennemgang' : 'Næste sang', { t: 'next' }, 'main go') : s.phase === 'ready' ? btn('Første sang', { t: 'next' }, 'main go') : s.phase === 'lobby' ? btn(`Start spillet (${s.songs.length - s.off.length} sange)`, { t: 'start' }, 'main') : btn(s.pending ? 'Vis de sidste afsløringer' : s.moleEnd ? 'Afslør muldvarpen' : 'Announce winners', { t: 'announce' }, 'main');
+  set('#dock', `${s.phase === 'lobby' ? mixButton() : ''}${q ? '<button data-do="play"></button><button data-do="zero">Fra starten</button>'  : ''}${s.undo ? btn('Fortryd', { t: 'undo' }) : ''}${q || s.phase === 'review' ? `<button data-do="peek">${q ? 'Vis facit' : 'Ret svarene'}</button>` : ''}<button data-do="present">Åbn storskærm ↗</button><button data-do="menu">${s.phase === 'lobby' ? 'Hold og indstillinger' : s.kort ? 'Hold og kort' : 'Hold'}</button><button data-do="fullscreen">Fuldskærm</button>${main}`); label();
 }
 function wake() { document.body.classList.remove('rest'); clearTimeout(idle); idle = setTimeout(() => { if (isPlaying && !document.body.classList.contains('menu')) document.body.classList.add('rest'); else wake(); }, 3500); }
 addEventListener('pointermove', wake); addEventListener('pointerdown', wake); wake();
 document.addEventListener('keydown', e => { // mellemrum: musik, højre pil: videre, F: fuldskærm
-  if (!s?.big || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, select, textarea')) return;
+  if (document.querySelector('.quiz-intro[open]')) return;
+  if (!s || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, select, textarea')) return;
   const hit = q => { const b = document.querySelector(q); if (!b) return; e.preventDefault(); b.click(); };
   if (e.key === 'f' || e.key === 'F') full();
   if (e.key === 'Escape') document.body.classList.remove('menu');
   if (e.key === ' ' && !s.ev && s.phase === 'q') hit('[data-do=play]');
-  if (e.key === 'ArrowRight') hit(s.ev ? '#evbar .main' : '#dock:not([hidden]) .go');
+  if (e.key === 'ArrowRight') hit(s.ev ? '#evbar .main' : onStage() ? '#dock:not([hidden]) .go' : s.phase === 'ready' ? '#top button.main' : s.phase === 'q' ? '#app button.main' : '#bar button.main');
 });
 queueMicrotask(() => (room?.key ? start() : home()));
 </script>
