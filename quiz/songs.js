@@ -7,9 +7,10 @@
 //
 // Id'et må aldrig ændres, når et spil er i gang; quiz/likely.js henviser også til det.
 const list = [];
-const n = (id, cat, sub, ask, opts, news, [title, artist, src, start = 0]) => list.push({ id, cat, sub, ask, opts, news, song: { title, artist, src, start } });
+// trend: svarene står fra mest til mindst trending. 1. plads giver fulde point, 2. ¾, 3. halvdelen og 4. ¼.
+const n = (id, cat, sub, ask, opts, news, [title, artist, src, start = 0], trend = false) => list.push({ id, cat, sub, ask, opts, news, song: { title, artist, src, start }, ...(trend ? { trend: true } : {}) });
 
-const DK = 'Danmark', INT = 'Internationalt', TV = 'Dansk tv', FILM = 'Film', MUS = 'Musik', DEAD = 'Folk vi mistede', SPORT = 'Sport';
+const DK = 'Danmark', INT = 'Internationalt', TV = 'Dansk tv', FILM = 'Film', MUS = 'Musik', DEAD = 'Folk vi mistede', SPORT = 'Sport', TREND = 'Google Trends';
 
 n(1, DK, 'Politik', 'Årets største dag på Christiansborg', ['Folketingsvalget', 'Grundlovsdag', 'Folketingets åbning', 'Finanslovsaftalen'],
   'Folketingsvalget 24. marts', ['Should I Stay or Should I Go', 'The Clash', '39shmbIHICJ2Wxnk1fPSdz', 60]);
@@ -44,6 +45,8 @@ n(33, INT, 'Tech', 'Tech-drama', ['Topchefen røg ud og kom tilbage', 'De kontro
   'Nvidia-chefen Jensen Huang ryger ud og kommer tilbage', ['Without Me', 'Eminem', '7lQ8MOhq6IN2w8EYcFNSUk', 89]);
 n(32, INT, 'Tech', 'Største nyhed i 2026', ['GTA VI', 'Zelda: Ocarina of Time-remaket', 'The Hunger Games: Sunrise on the Reaping', "BTS' comeback-album ARIRANG"],
   'GTA VI udkommer', ['Flower in a Hurricane', 'Justice, Tame Impala, SZA og King Gizzard & The Lizard Wizard', '4HCOHRCSQelz2GPX8iTamO', 64]);
+n(55, INT, 'Tech', '17 millioner linjer kode', ['Riemann-hypotesen bevist med AI', 'OpenAI udgiver koden til GPT-6', 'Verdens første kunstige hjerne', 'Linux omskrevet fra bunden af AI'],
+  'Anthropic-matematiker og Claude fremlægger bevis for Riemann-hypotesen i Lean', ['Hej Matematik', 'Hej Matematik', '0p0EK5lG6GcQxqYD2ZuasZ', 0]);
 n(35, INT, 'Internet', 'Virale fans til VM', ['Nordmændene, der ror', 'Skotterne, der spiller sækkepibe', 'Japanerne, der rydder op', 'Hollænderne, der hopper fra side til side'],
   'Viking Row, Norges ro-jubel til VM', ['Put Your Back Into the Oar', 'Amon Amarth', '4fY2JR0REUiykvzRw61sk9', 163]);
 n(36, INT, 'Internet', 'Årets tyske meme', ['Du bist gut genug', 'Das ist mir Wurst', 'Ich verstehe nur Bahnhof', 'Alles klar, Herr Kommissar'],
@@ -111,5 +114,32 @@ n(45, SPORT, '', 'Rekorden, der blev sat i London', ['Et maraton under to timer'
   'Første maraton under to timer', ['Harder, Better, Faster, Stronger', 'Daft Punk', '5W3cjX2J3tjhG8zb6u0qHn', 93]);
 n(46, SPORT, '', 'Landsholdsstjernen, der stoppede i december', ['Christian Eriksen', 'Kasper Schmeichel', 'Simon Kjær', 'Thomas Delaney'],
   'Christian Eriksen stopper karrieren', ['Hjertestarter', 'Nephew', '04NHOgkM0y4raFQD1PjQZW', 15]);
+
+// Vi udelader Christian Eriksen fra årets søgninger og Dolly Parton og Andrea Vagn Jensen fra underholdning.
+// Googles Year in Search 2026 for Danmark. Samme svar på to lister er sprunget over, og næste plads er rykket op.
+n(49, TREND, 'Årets søgninger', 'Hvilken søgning steg mest i popularitet?',
+  ['Kandidattest', 'Solformørkelse', 'Sønderthon 2.0', 'Fødevarecheck'],
+  'Årets hurtigst voksende søgning i Danmark',
+  ['Take A Chance On Me', 'ABBA', '5BckPAYcKEJuYs1eV1BHHe', 12], true);
+n(50, TREND, 'Personer', 'Hvilket navn steg mest i popularitet på Google?',
+  ['Christian Eriksen', 'Dolly Parton', 'Andrea Vagn Jensen', 'Cecilie Liv Hansen'],
+  'Årets navn på Google Trends',
+  ['Heart Of Glass', 'Blondie', '4v2rkl1mC3zVAz0nXMx9r4', 40], true);
+n(51, TREND, 'Underholdning', 'Hvad steg mest i popularitet inden for underholdning?',
+  ['GTA 6', 'Alle Elsker Rasmus', 'Hayden Panettiere', 'The Odyssey'],
+  'Årets topsøgning inden for underholdning',
+  ['Run Away With Me', 'Carly Rae Jepsen', '7xGfFoTpQ2E7fRF5lN10tr', 0], true);
+n(52, TREND, 'Hvorfor …?', 'Hvilket hvorfor-spørgsmål steg mest i popularitet?',
+  ['Hvorfor pinse?', 'Hvorfor må man ikke kigge på solformørkelse?', 'Hvorfor angreb USA Venezuela?', 'Hvorfor har Macron solbriller på?'],
+  'Årets hvorfor-spørgsmål',
+  ['Oh Happy Day', 'The Edwin Hawkins Singers', '0IuRMZDjB97rSGrhQsiMMz', 20], true);
+n(53, TREND, 'Hvad …?', 'Hvilket hvad-spørgsmål steg mest i popularitet?',
+  ['Hvad er en kongelig undersøger?', 'Hvad tid er der solformørkelse?', 'Hvad er hantavirus?', 'Hvad skal jeg stemme?'],
+  'Årets hvad-spørgsmål',
+  ['Royals', 'Lorde', '4SDWMFvYJKtK1QPhIOeZhd', 42], true);
+n(54, TREND, 'Hvem …?', 'Hvilket hvem-spørgsmål steg mest i popularitet?',
+  ['Hvem vandt valget?', 'Hvem får fødevarecheck?', 'Hvem vandt Eurovision?', 'Hvem skal jeg stemme på?'],
+  'Årets hvem-spørgsmål',
+  ['We Are the Champions', 'Queen', '0saBeiGcu2dECTvAknHPzL', 80], true);
 
 export default list;

@@ -15,6 +15,7 @@
 <div id="ev" hidden></div>
 <div id="warn" class="warn" hidden></div>
 <script type="module">
+import { intro } from '/spil/intro.js';
 import { connect, esc, points, letters, mast, mine, FIELD } from '/spil/net.js';
 import { cast } from '/spil/cast.js';
 import { CHARS, portrait, ico } from '/spil/paper.js';
@@ -23,10 +24,13 @@ import { finale, FINALE_END } from '/spil/finale.js';
 import { sceneRun, sceneEnd } from '/spil/bus.js';
 import { draw as cardDraw } from '/spil/kort.js';
 import { mount, unmount } from '/spil/ev.js';
+import { raket } from '/spil/raket.js';
+import { sandorm } from '/spil/sandorm.js';
+import { mixAnim, MIX_END } from '/spil/mixfx.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), show = $('#show'), warn = $('#warn');
 const store = { get: () => { try { return JSON.parse(localStorage.quiz || 'null'); } catch { return null; } }, set: v => { try { v ? localStorage.quiz = JSON.stringify(v) : localStorage.removeItem('quiz'); } catch {} } };
-let me = store.get(), net, state, key, stopShow, showKey, pending, stopCast, lastN, onTaken, copies = 0;
+let me = store.get(), net, state, key, stopShow, showKey, pending, stopCast, lastN, onTaken;
 const error = m => { $('#err').textContent = m || ''; };
 
 function draw(k, html, after) { if (k === key) return; key = k; error(''); stopCast?.(); stopCast = null; app.innerHTML = html; scrollTo(0, 0); after?.(); }
@@ -47,26 +51,37 @@ function askCode(msg) {
 }
 
 function askNames() {
-  draw('names', `${mast('Nytårsquiz', 'Kode ' + me.code)}${field('Hvem spiller?', '#ff9ec4')}<div class="in"><p>Spil alene, eller tilføj dem, du er på hold med. Ét navn i hver boks, én telefon pr. hold. Tryk på figuren for at skifte den.</p><form><div id="open"></div><div id="names"></div><button type="button" id="more">+ Tilføj holdkammerat</button><button class="main">Join spillet</button></form><button id="back">Anden kode</button></div><dialog id="pick" aria-label="Vælg figur"></dialog>`, () => {
+  draw('names', `${mast('Nytårsquiz', 'Kode ' + me.code)}${field('Hvem spiller?', '#ff9ec4')}<div class="in"><p>Tilmeld dig på din egen telefon. Tryk på figuren for at skifte den. Værten blander jer i hold på 2 eller 3.</p><form><div id="open"></div><div id="names" class="player"><button type="button" class="who"></button><label>Dit navn<input class="name" maxlength="24" autocomplete="given-name" required></label></div><button class="main">Tilmeld mig</button></form><button id="back">Anden kode</button></div><dialog id="pick" aria-label="Vælg figur"></dialog>`, () => {
     const chars = []; let taken = new Set(), at = 0;
-    const free = () => CHARS.map((_, i) => i).filter(i => !taken.has(i) && !chars.includes(i)), roll = () => { const f = free(); return f.length ? f[Math.random() * f.length | 0] : Math.random() * CHARS.length | 0; };
-    const face = i => { const b = document.querySelectorAll('.who')[i]; b.innerHTML = `<img src="${portrait(chars[i])}" alt=""><span>${CHARS[chars[i]]}</span>`; b.setAttribute('aria-label', `Figur: ${CHARS[chars[i]]}. Tryk for at skifte`); };
-    onTaken = list => { taken = new Set(list.length >= CHARS.length ? [] : list); chars.forEach((x, i) => { if (taken.has(x)) { chars[i] = -1; chars[i] = roll(); face(i); } }); if ($('#pick')?.open) grid(); };
-    const grid = () => { const d = $('#pick'), all = !free().length; d.innerHTML = `<h1>Vælg figur</h1><div class="grid">${CHARS.map((n, i) => `<button type="button" data-c="${i}" ${!all && i !== chars[at] && (taken.has(i) || chars.includes(i)) ? 'disabled' : ''} class="${i === chars[at] ? 'on' : ''}"><img src="${portrait(i)}" alt=""><span>${n}</span></button>`).join('')}</div><button type="button" class="main" data-c="">Luk</button>`; };
-    const count = () => { // numre, krydser og knap følger antallet; den sidste spiller kan ikke fjernes
-      const rows = [...$('#names').children]; $('#more').hidden = rows.length > 5;
-      rows.forEach((r, i) => { r.querySelector('label span').textContent = `Navn ${i + 1}`; r.querySelector('.name').required = !i; const x = r.querySelector('.fjern'); x.hidden = rows.length < 2; x.setAttribute('aria-label', `Fjern spiller ${i + 1}`); });
+    const free = () => CHARS.map((_, i) => i).filter(i => !taken.has(i) && !chars.includes(i));
+    const roll = () => { const f = free(); return f.length ? f[Math.random() * f.length | 0] : -1; };
+    const face = i => {
+      const b = document.querySelectorAll('.who')[i], join = app.querySelector('form button.main');
+      if (chars[i] < 0) {
+        b.innerHTML = '<span>Ingen ledige figurer</span>';
+        b.disabled = true;
+        if (join) join.disabled = true;
+        return;
+      }
+      b.disabled = false;
+      if (join) join.disabled = false;
+      b.innerHTML = `<img src="${portrait(chars[i])}" alt=""><span>${CHARS[chars[i]]}</span>`;
+      b.setAttribute('aria-label', `Figur: ${CHARS[chars[i]]}. Tryk for at skifte`);
     };
-    $('#pick').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.c) { chars[at] = +b.dataset.c; face(at); } $('#pick').close(); };
-    const add = () => {
-      const n = $('#names').children.length + 1; if (n > 6) return;
-      $('#names').insertAdjacentHTML('beforeend', `<div class="player"><button type="button" class="who"></button><label><span>Navn ${n}</span><input class="name" maxlength="24" autocomplete="off" autocapitalize="words" ></label><button type="button" class="fjern">×</button></div>`);
-      chars.push(roll()); face(n - 1); const row = $('#names').lastElementChild, nr = () => [...$('#names').children].indexOf(row);
-      row.querySelector('.fjern').onclick = () => { if (chars.length < 2) return; chars.splice(nr(), 1); row.remove(); count(); };
-      count(); row.querySelector('.who').onclick = () => { at = nr(); net.send({ t: 'look' }); grid(); $('#pick').showModal(); };
+    onTaken = list => {
+      taken = new Set(list);
+      chars.forEach((x, i) => { if (x < 0 || taken.has(x)) { chars[i] = -1; chars[i] = roll(); face(i); } });
+      if ($('#pick')?.open) grid();
     };
-    add(); net.send({ t: 'look' }); $('#more').onclick = add; $('#back').onclick = () => { me = null; askCode(); };
-    app.querySelector('form').onsubmit = e => { e.preventDefault(); error(''); net.send({ t: 'join', names: [...document.querySelectorAll('.name')].map(i => i.value), chars }); };
+    const grid = () => {
+      const d = $('#pick');
+      d.innerHTML = `<h1>Vælg figur</h1><div class="grid">${CHARS.map((n, i) => `<button type="button" data-c="${i}" ${taken.has(i) ? 'disabled' : ''} class="${i === chars[at] ? 'on' : ''}"><img src="${portrait(i)}" alt=""><span>${n}${taken.has(i) ? ' (taget)' : ''}</span></button>`).join('')}</div><button type="button" class="main" data-c="">Luk</button>`;
+    };
+    $('#pick').onclick = e => { const b = e.target.closest('button'); if (!b || b.disabled) return; if (b.dataset.c) { chars[0] = +b.dataset.c; face(0); } $('#pick').close(); };
+    chars.push(roll()); face(0);
+    $('.who').onclick = () => { net.send({ t: 'look' }); grid(); $('#pick').showModal(); };
+    net.send({ t: 'look' }); $('#back').onclick = () => { me = null; askCode(); };
+    app.querySelector('form').onsubmit = e => { e.preventDefault(); error(''); net.send({ t: 'join', names: [$('.name').value], chars }); };
   });
 }
 
@@ -75,7 +90,7 @@ function start() {
   net = connect(me.code, () => me.token ? { t: 'rejoin', token: me.token } : null, {
     gone: m => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); me = null; store.set(null); askCode(m.ended ? 'Værten har afsluttet spillet.' : 'Spillet findes ikke. Tjek koden.'); },
     unknown: () => { me = { code: me.code }; store.set(null); state = null; closeShow(); unmount($('#ev')); warn.hidden = true; askNames(); },
-    taken: m => { onTaken?.(m.chars); const o = $('#open'), html = (m.open ?? []).map(t => `<button type="button" class="main" data-team="${t.id}">Vi er ${esc(t.name)}</button>`).join(''); if (o && o.dataset.h !== html) { o.dataset.h = html; o.innerHTML = html && `<p>Er I allerede med? Så fortsæt her:</p>${html}<p>Ellers skriv jeres navne:</p>`; o.onclick = e => { const b = e.target.closest('button'); if (b) net.send({ t: 'takeover', team: b.dataset.team }); }; } },
+    taken: m => { onTaken?.(m.chars); const o = $('#open'), html = (m.open ?? []).map(t => `<button type="button" class="main" data-team="${t.id}">Jeg er ${esc(t.name)}</button>`).join(''); if (o && o.dataset.h !== html) { o.dataset.h = html; o.innerHTML = html && `<p>Har du skiftet telefon?</p>${html}<p>Ellers skriv dit navn:</p>`; o.onclick = e => { const b = e.target.closest('button'); if (b) net.send({ t: 'takeover', team: b.dataset.team }); }; } },
     joined: m => { me.token = m.token; store.set(me); },
     error: m => { pending = null; error(m); const b = $('#send'); if (b) b.disabled = false; },
     status: ok => { if (ok) { error(''); if (!me.token && !state) askNames(); } else error('Forbinder igen …'); },
@@ -91,11 +106,12 @@ function openShow(k, run) { if (k === showKey) return; closeShow(); showKey = k;
 
 function render() {
   const s = state; if (!s?.me) return;
+  intro(s, net.now);
   const col = FIELD[s.cat] ?? '#ffd21f', head = mine(s);
   live();
   if (s.ev?.scr) { closeShow(); document.querySelectorAll('dialog[open]').forEach(d => d.close()); return mount($('#ev'), s.ev, net.now, net.send, s.score); }
   unmount($('#ev'));
-  if (s.ev) return openShow('e' + s.ev.id + s.ev.stage + s.ev.at, c => (s.ev.stage === 'draw' ? cardDraw(c, s.ev, net.now) : wheel(c, s.ev.w, net.now)));
+  if (s.ev) return openShow('e' + s.ev.id + s.ev.stage + s.ev.at, c => (s.ev.stage === 'draw' ? cardDraw(c, s.ev, net.now) : s.ev.stage === 'raket' ? raket(c, s.ev.raket, net.now) : s.ev.stage === 'sandorm' ? sandorm(c, s.ev.sandorm, net.now) : wheel(c, s.ev.w, net.now)));
   if (s.phase === 'final') {
     if (net.now() < s.final.at + FINALE_END * 1000) openShow('f' + s.final.at, c => finale(c, s.final, net.now, () => setTimeout(render)));
     else {
@@ -104,16 +120,22 @@ function render() {
       else { closeShow(); ending(); }
     }
     return;
+  }
+  if (s.phase === 'ready' && s.mixAt && net.now() < s.mixAt + MIX_END * 1000) {
+    openShow('mix' + s.mixAt, c => mixAnim(c, { at: s.mixAt, teams: s.teams, myTeamId: s.me.id }, net.now, () => setTimeout(render)));
   } else closeShow();
-  if (s.phase === 'lobby') return draw('lobby' + s.me.name, `${head}${field('I er med!', '#7fe0b0')}<div class="in"><h1>${esc(s.me.name.replaceAll(' + ', ' & '))} stiller op</h1><p>Vent på, at værten starter spillet.</p><canvas class="cast" style="height:300px"></canvas></div>`, () => dance('all'));
-  if (s.phase === 'ready') return draw('ready' + !!s.mole, s.mole ? `<div class="psst" style="min-height:100dvh">${head}<div class="in"><h1>PSSSST!</h1><p class="big">Vis IKKE denne skærm til de andre hold.</p><p class="big">I er udvalgt som muldvarper. Jeres hemmelige ord er:<b>${esc(s.mole.word)}</b></p><p class="big">Sig det så mange gange som muligt i løbet af aftenen, uden at de andre hold opdager det.</p><p>Hver gang I har sagt det, trykker I på <u>Udgave nr. 1</u> øverst til højre. Tallet tæller op, og hvert tryk giver ${s.mole.each} skjulte point (højst ${s.mole.max} tryk). Alle bøjninger tæller. Glemt ordet? Hold fingeren på udgavenummeret.</p><p>Alle telefoner har det samme udgavenummer, så ingen kan se, at det er jer.</p></div></div>` : `${head}${field('Gør jer klar', '#7fe0b0')}<div class="in"><h1>Første sang er på vej</h1><canvas class="cast"></canvas></div>`, () => s.mole || dance('cheer'));
+  if (s.phase === 'lobby') {
+    const waiting = s.individual && !s.mixed;
+    return draw('lobby' + waiting + s.me.name, `${head}${field(waiting ? 'Du er med!' : 'Dit hold', '#7fe0b0')}<div class="in"><h1>${esc(s.me.name.replaceAll(' + ', ' & '))}</h1><p>${waiting ? 'Vent på, at værten starter spillet — holdene blandes automatisk!' : 'Find hinanden! Tal sammen, før I svarer. Det første svar fra holdet tæller.'}</p><canvas class="cast" style="height:300px"></canvas></div>`, () => dance(waiting ? 'all' : 'cheer'));
+  }
+  if (s.phase === 'ready') return draw('ready' + (s.mole ? s.mole.word : ''), `${head}${field(s.mole ? 'Hemmelig opgave' : 'Gør jer klar', s.mole ? '#ffd21f' : '#7fe0b0')}<div class="in"><h1>${esc(s.me.name)}</h1>${s.mole ? `<p><b>I er aftenens MULDVARP!</b> Hold telefonen for jer selv.</p><p>Flet ordet <b style="background:#ffd21f;padding:2px 8px">${esc(s.mole.word)}</b> naturligt ind i samtalen i løbet af aftenen. Hver gang giver <b>+250 point</b> til jeres hemmelige pulje.</p><p>Tryk på den gule <b>+250 (ord sagt)</b>-knap her på telefonen (eller lad værten give jer point), hver gang I siger ordet.</p>` : '<p>Det første svar fra holdet tæller.</p>'}<canvas class="cast"></canvas></div>`, () => dance('cheer'));
   if (s.phase === 'review') return draw('review', `${head}${field('Slut!', '#ff8a1f')}<div class="in"><h1>Der er ikke flere sange</h1><p>Svarene bliver gennemgået. Hold øje med skærmen, for vinderen bliver afsløret her.</p><canvas class="cast"></canvas></div>`, () => dance());
   if (s.phase !== 'q') return;
   if (lastN !== s.n) { if (lastN !== undefined || s.n === 1) wipe(col); lastN = s.n; }
   const top = head + field(s.cat, col, s.sub);
   if (s.quiz) {
     const z = s.quiz, done = z.right !== undefined, hit = z.mine === z.right;
-    if (done) return draw('kr' + s.n, `${top}<div class="in quizres"><h1>${z.mine === undefined ? 'I nåede det ikke' : hit ? `Rigtigt! +${z.pts}` : 'Forkert!'}</h1><p>${esc(s.ask)}</p>${z.mine === undefined || hit ? '' : `<div class="clip">${esc(z.opts[z.mine])}<span class="stamp">Forkert</span></div>`}<div class="clip">${esc(z.opts[z.right])}<span class="stamp">Rigtigt</span></div><p><b>${esc(s.facit.news)}</b><br>${esc(s.facit.title)} – ${esc(s.facit.artist)}</p><canvas class="cast"></canvas></div>`, () => dance(hit ? 'cheer' : undefined));
+    if (done) { const ok = z.mine !== undefined && (hit || z.trend); return draw('kr' + s.n, `${top}<div class="in quizres"><h1>${z.mine === undefined ? 'I nåede det ikke' : z.trend ? `${z.ranks[z.mine] + 1}. plads! +${z.pts}` : ok ? `Rigtigt! +${z.pts}` : 'Forkert!'}</h1><p>${esc(s.ask)}</p>${z.mine === undefined || hit ? '' : `<div class="clip">${esc(z.opts[z.mine])}<span class="stamp">${z.trend ? `${z.ranks[z.mine] + 1}. plads` : 'Forkert'}</span></div>`}<div class="clip">${esc(z.opts[z.right])}<span class="stamp">${z.trend ? '1. plads' : 'Rigtigt'}</span></div><p><b>${esc(s.facit.news)}</b><br>${esc(s.facit.title)} – ${esc(s.facit.artist)}</p><canvas class="cast"></canvas></div>`, () => dance(ok ? 'cheer' : undefined)); }
     if (z.mine !== undefined) return draw('ka' + s.n, `${top}<div class="in"><h1>Svaret er låst</h1><div class="clip">${esc(z.opts[z.mine])}<span class="stamp">Sendt</span></div><p>Svaret bliver vist om lidt.</p><canvas class="cast"></canvas></div>`, () => dance('cheer'));
     return draw('k' + s.n, `${head}<div class="smal" style="--field:${col}">${esc(s.cat)}${s.sub ? ' · ' + esc(s.sub) : ''}</div><div class="in spm"><div class="tidbar"><i></i><b id="tid"></b></div><h1>${esc(s.ask)}</h1><div class="kah">${z.opts.map((o, i) => `<button type="button" data-i="${i}"><b>${'ABCD'[i]}</b><span>${esc(o)}</span></button>`).join('')}</div></div>`, () => {
       const n = s.n, run = () => { const b = $('#tid'), k = state?.quiz; if (!b || !k) return; const left = Math.max(0, Math.min(k.len, k.ends ? k.ends - net.now() : k.left)); b.textContent = Math.ceil(left / 1000); b.previousElementSibling.style.width = left / k.len * 100 + '%'; requestAnimationFrame(run); }; run();
@@ -122,17 +144,30 @@ function render() {
   }
 }
 
-function live() { // point, navn og muldvarpeknap opdateres uden at røre et svar, man er ved at skrive
+function live() { // point og navn opdateres uden at røre et svar, man er ved at skrive
   setTimeout(() => {
-    const s = state, u = $('#udg'); if (!s?.me) return; if ($('#pts')) $('#pts').textContent = points(s.score) + ' point'; if ($('#who')) $('#who').textContent = s.me.name;
-    const no = () => { u.textContent = 'Udgave nr. ' + (1 + (state.mole ? state.mole.n : copies)); };
-    if (u) { no(); if (!u.onclick) { let hold; u.onclick = () => { try { navigator.vibrate?.(25); } catch {} if (state.mole) net.send({ t: 'tap' }); else { copies++; no(); } }; u.onpointerdown = () => { hold = setTimeout(() => { if (state.mole) { u.textContent = state.mole.word; setTimeout(no, 1500); } }, 700); }; u.onpointerup = u.onpointerleave = () => clearTimeout(hold); u.oncontextmenu = e => e.preventDefault(); } }
-    let b = $('#acc'); const inn = app.querySelector('.in'); if (s.accuse && s.phase === 'q' && inn && !b) { inn.insertAdjacentHTML('beforeend', '<button id="acc" type="button">Anklag muldvarperne</button>'); $('#acc').onclick = accuse; } else if (!s.accuse) b?.remove();
+    const s = state; if (!s?.me) return; if ($('#pts')) $('#pts').textContent = points(s.score) + ' point'; if ($('#who')) $('#who').textContent = s.me.name;
+    let bar = $('#molebar');
+    const showMole = s.mole && ['ready', 'q'].includes(s.phase);
+    const showAccuse = s.canAccuse && s.phase === 'q';
+    if (!showMole && !showAccuse) { bar?.remove(); return; }
+    if (!bar) { bar = document.createElement('div'); bar.id = 'molebar'; bar.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;align-items:center;padding:6px 14px;background:#faf6ee;border-bottom:1.5px solid #141414'; const m = $('.mast'); if (m) m.after(bar); }
+    const html = showMole
+      ? `<span class="small" style="margin-right:auto">Ord: <b>${esc(s.mole.word)}</b> (${points(s.mole.pts)} pt)</span><button type="button" id="moleTap" style="background:#ffd21f;color:#141414;font-weight:800;padding:4px 10px;border:2px solid #141414">+250 (ord sagt)</button>`
+      : `<button type="button" id="accuseBtn" style="background:#ffd21f;color:#141414;font-weight:800;padding:4px 10px;border:2px solid #141414">Anklag muldvarpen</button>`;
+    if (bar.dataset.h !== html) {
+      bar.dataset.h = html; bar.innerHTML = html;
+      const tap = $('#moleTap'); if (tap) tap.onclick = () => net.send({ t: 'mole' });
+      const acc = $('#accuseBtn'); if (acc) acc.onclick = openAccuse;
+    }
   });
 }
-function accuse() {
-  const d = document.createElement('dialog'); d.className = 'acc'; d.innerHTML = `<h1>Hvem er muldvarper?</h1><p>I har kun ét forsøg. Tager I fejl, bunder I. Dommen falder efter sangen.</p><form><label>Hold<select required><option value="">Vælg hold</option>${state.teams.filter(t => t.id !== state.me.id).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><label>Deres hemmelige ord<input maxlength="40" autocomplete="off" required></label><button class="main">Anklag</button></form><button type="button" class="no">Fortryd</button>`;
-  document.body.append(d); d.onclose = () => d.remove(); d.querySelector('.no').onclick = () => d.close(); d.querySelector('form').onsubmit = e => { e.preventDefault(); net.send({ t: 'accuse', target: d.querySelector('select').value, word: d.querySelector('input').value }); d.close(); }; d.showModal();
+function openAccuse() {
+  const d = document.createElement('dialog');
+  d.innerHTML = `<h1>Hvem er muldvarpen?</h1><p>Flertallet af holdene skal være enige om, hvem der er muldvarp. Gætter I rigtigt, deler I muldvarpens point! Gætter flertallet forkert, fortsætter muldvarpen og beholder sine point.</p><form><label>Hold<select required><option value="">Vælg hold</option>${state.teams.filter(t => t.id !== state.me.id).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><label>Deres hemmelige ord (valgfrit gæt)<input maxlength="40" autocomplete="off" placeholder="Fx synergi …"></label><button class="main">Stem / Anklag</button></form><button type="button" class="no">Fortryd</button>`;
+  document.body.append(d); d.onclose = () => d.remove(); d.querySelector('.no').onclick = () => d.close();
+  d.querySelector('form').onsubmit = e => { e.preventDefault(); net.send({ t: 'accuse', target: d.querySelector('select').value, word: d.querySelector('input').value || '?' }); d.close(); };
+  d.showModal();
 }
 
 function ending() {
@@ -145,12 +180,12 @@ function ending() {
     ask = `<div class="alarm">!!! ADVARSEL !!!</div><p class="big">I deler sejren med ${esc(others)}</p><button data-m='{"t":"tie","solo":true}'>KAST ${esc(others)} UNDER BUSSEN, og tag sejren alene</button><button class="calm" data-m='{"t":"tie"}'>Del sejren</button><p>Valget er hemmeligt. Men hvad vælger de andre?</p>`;
   } else if (mine && f.stage === 'solo' && !f.settled.includes(s.me.id)) {
     const left = f.left[s.me.id];
-    ask = `<div class="alarm">!!! ADVARSEL !!!</div><p class="big">${esc(left.map(m => m.name).join(' + '))} har vundet</p>${left.length > 2 ? `<p>Vil du backstabbe dit hold og løbe med præmien alene? Så klik på DIT EGET navn!!!</p>${left.map(m => `<button data-m='{"t":"dump","by":"${m.id}"}'>${ico(m.char)} ${esc(m.name)}</button>`).join('')}` : `<p>Men klik på et navn for at stikke den person i ryggen og løbe med præmien!!!</p>${left.map(m => `<button data-m='{"t":"dump","member":"${m.id}"}'>${ico(m.char)} STIK ${esc(m.name)} I RYGGEN</button>`).join('')}`}<button class="calm" data-m='{"t":"dump"}'>Vi deler præmien</button>`;
+    ask = `<div class="alarm">!!! ADVARSEL !!!</div><p class="big">${esc(left.map(m => m.name).join(' + '))} har vundet</p>${left.length > 2 ? `<p>Vil du backstabbe dit hold og løbe med præmien alene? Så klik på DIT EGET navn!!!</p>${left.filter(m => !s.member || m.id === s.member).map(m => `<button data-m='{"t":"dump","by":"${m.id}"}'>${ico(m.char)} ${esc(m.name)}</button>`).join('')}` : `<p>Men klik på et navn for at stikke den person i ryggen og løbe med præmien!!!</p>${left.filter(m => m.id !== s.member).map(m => `<button data-m='{"t":"dump","member":"${m.id}"}'>${ico(m.char)} STIK ${esc(m.name)} I RYGGEN</button>`).join('')}`}<button class="calm" data-m='{"t":"dump"}'>Vi deler præmien</button>`;
   }
   warn.hidden = !ask;
   if (warn.dataset.html !== ask) { warn.dataset.html = ask; warn.innerHTML = ask; warn.querySelectorAll('button').forEach(b => b.onclick = () => net.send(JSON.parse(b.dataset.m))); }
   draw('end' + JSON.stringify(f), `${mast('Ekstraudgave', '1. januar 2027')}<div class="in"><h1>${f.stage === 'done' ? esc(names.replaceAll(' + ', ' & ')) + (/ \+ | og /.test(names) ? ' vinder årets quiz' : ' tager det hele') : 'Vinderen er ved at tage en svær beslutning'}</h1>${f.stage === 'tie' && f.shared.includes(s.me.id) ? '<p class="big">I har valgt. Nu venter vi på de andre, højst 30 sekunder …</p>' : ''}${f.log.map(l => `<p class="big">${esc(l)}</p>`).join('')}
-    <h2>Stilling</h2><table>${rank}</table>${s.adj?.length ? `<h2>Kort og missioner</h2><table>${s.adj.map(a => `<tr><td>${esc(a.why)}</td><td>${a.d > 0 ? '+' : ''}${points(a.d)}</td></tr>`).join('')}</table>` : ''}<h2>Facit og jeres svar</h2><table>${(s.recap || []).map(r => `<tr><td>${esc(r.ask)}<br><b>${esc(r.right)}</b><br><span class="muted">${r.mine === r.right ? 'I svarede rigtigt' : r.mine ? 'I svarede: ' + esc(r.mine) : 'Intet svar'}</span></td><td>${points(r.pts)}</td></tr>`).join('')}</table>
+    <h2>Stilling</h2><table>${rank}</table>${s.adj?.length ? `<h2>Point fra kort</h2><table>${s.adj.map(a => `<tr><td>${esc(a.why)}</td><td>${a.d > 0 ? '+' : ''}${points(a.d)}</td></tr>`).join('')}</table>` : ''}<h2>Facit og jeres svar</h2><table>${(s.recap || []).map(r => `<tr><td>${r.trend ? esc(r.sub) + ' · ' : ''}${esc(r.ask)}<br><b>${esc(r.right)}</b><br><span class="muted">${r.mine === r.right ? 'I svarede rigtigt' : r.mine ? 'I svarede: ' + esc(r.mine) : 'Intet svar'}</span></td><td>${points(r.pts)}</td></tr>`).join('')}</table>
     <button id="new">Nyt spil</button></div>`, () => { $('#new').onclick = () => { me = null; store.set(null); askCode(); }; });
 }
 

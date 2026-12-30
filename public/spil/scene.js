@@ -49,7 +49,7 @@ export function scene(canvas, get, tap) { // get(): se storskærmen i gamemaster
     // avishovedet
     const top = Math.max(46, H * 0.075); c.fillStyle = PAPER; c.beginPath(); c.moveTo(0, 0); c.lineTo(W, 0); for (let i = 24; i >= 0; i--) c.lineTo(i / 24 * W, top + (hash(i * 3) - 0.5) * 9); c.fill();
     c.fillStyle = INK; c.textBaseline = 'middle'; c.textAlign = 'center'; c.font = `700 ${top * 0.66}px ${GOTH}`; c.fillText(MAST, mid, top * 0.5); c.font = `800 ${top * 0.32}px ${SANS}`;
-    c.textAlign = 'left'; c.fillText(s.phase === 'q' ? `Sang ${s.n} af ${s.total}` : 'Årgang 2026', 24, top * 0.5); c.textAlign = 'right'; if (s.phase !== 'lobby') c.fillText(`${s.host}/nytår   Kode ${s.code}`, W - 24, top * 0.5);
+    c.textAlign = 'left'; c.fillText(s.phase === 'q' ? `Sang ${s.n} af ${s.total}` : 'Årgang 2026', 24, top * 0.5); c.textAlign = 'right'; if (s.phase !== 'lobby') c.fillText(`Kode ${s.code}`, W - 24, top * 0.5);
 
     const disk = Math.min((floor - top - (s.teams.length ? H * 0.24 : 0)) * 0.222, W * 0.12); // pladen må ikke ramme svarene
     if (s.phase === 'q') { // pladen kører kun, når musikken gør
@@ -78,10 +78,10 @@ export function scene(canvas, get, tap) { // get(): se storskærmen i gamemaster
     if (s.phase === 'lobby') {
       if (link !== s.join || !grid) { link = s.join; grid = qr(link); }
       const q = grid ? Math.min(body * 0.74, W * 0.26) : 0, left = grid ? (W - q) / 2 - W * 0.02 : mid, y = top + body * 0.5, max = W - q - W * 0.13;
-      headline(c, `${s.host}/nytår`, left, y - body * 0.29, body * 0.15, { max, bg: INK, fg: PAPER, rot: -0.02, scale: outBack(prog(d, 0.3, 0.7)) });
+      headline(c, 'Spilkode', left, y - body * 0.32, body * 0.095, { max, bg: INK, fg: PAPER, rot: -0.02, scale: outBack(prog(d, 0.3, 0.7)) });
       ransom(c, s.code, left, y + body * 0.03, body * 0.42, d - 0.5, { max, seed: 5 });
-      headline(c, heads ? `${s.teams.length} hold er klar` : 'Venter på det første hold', left, y + body * 0.36, body * 0.1, { max, rot: 0.012, scale: outBack(prog(d, 1.1, 1.5)) });
-      if (grid) { c.save(); c.translate(W - q / 2 - W * 0.06, y); c.rotate(0.035 + Math.sin(tick(t, 3)) * 0.006); const z = outBack(prog(d, 0.8, 1.3)); c.scale(z, z); c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(-q / 2 + 9, -q / 2 + 11, q, q * 1.14); c.fillStyle = '#fff'; c.fillRect(-q / 2, -q / 2, q, q * 1.14); const p = q / 35; c.fillStyle = INK; grid.forEach((row, i) => row.forEach((on, j) => { if (on) c.fillRect(-q / 2 + (j + 3) * p, -q / 2 + (i + 3) * p, p + 0.4, p + 0.4); })); c.font = `900 ${q * 0.075}px ${SANS}`; c.textAlign = 'center'; c.fillText('Scan og vær med', 0, q * 0.55); c.restore(); }
+      headline(c, heads ? s.waiting ? `${heads} tilmeldt` : `${s.teams.length} hold er klar` : 'Venter på spillere', left, y + body * 0.36, body * 0.1, { max, rot: 0.012, scale: outBack(prog(d, 1.1, 1.5)) });
+      if (grid) { c.save(); c.translate(W - q / 2 - W * 0.06, y); c.rotate(0.035 + Math.sin(tick(t, 3)) * 0.006); const z = outBack(prog(d, 0.8, 1.3)); c.scale(z, z); c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(-q / 2 + 9, -q / 2 + 11, q, q * 1.14); c.fillStyle = '#fff'; c.fillRect(-q / 2, -q / 2, q, q * 1.14); const margin = 4, p = q / (grid.length + 2 * margin); c.fillStyle = INK; grid.forEach((row, i) => row.forEach((on, j) => { if (on) c.fillRect(-q / 2 + (j + margin) * p, -q / 2 + (i + margin) * p, p + 0.4, p + 0.4); })); c.font = `900 ${q * 0.075}px ${SANS}`; c.textAlign = 'center'; c.fillText('Scan og vær med', 0, q * 0.55); c.restore(); }
     } else if (s.quiz) { // overskrift, fire svar og nedtælling. Sang og nyhed først ved afsløringen
       const z = s.quiz, over = z.right !== undefined, y0 = top + body * 0.268, big = Math.min(body * 0.118, 80 * u0), left = clamp(z.ends ? z.ends - s.now : z.left, 0, z.len), sec = Math.ceil(left / 1000);
       if (over && !shownAt) shownAt = t; if (!over) shownAt = 0; const e = shownAt ? t - shownAt : 0, pop = over ? outBack(prog(e, 0.5, 0.8)) : outBack(prog(d, 0.45, 0.75)), hx = W * 0.335, hm = W * 0.56, say = over ? s.news : s.ask;
@@ -89,11 +89,11 @@ export function scene(canvas, get, tap) { // get(): se storskærmen i gamemaster
       if (!over && say.length < 15) ransom(c, say, hx, y0, Math.min(body * 0.22, 140 * u0), d - 0.6, { max: hm, rot: -0.02, seed: 3 + s.n % 9 }); else headline(c, say, hx, y0, big, { max: hm, lines: 2, rot: -0.012, scale: pop });
       const bw = W * 0.455, bh = body * 0.235;
       z.opts.forEach((o, i) => {
-        const inn = outBack(prog(d, 1 + i * 0.16, 1.35 + i * 0.16)); if (inn <= 0) return; const right = i === z.right, x = W * (i % 2 ? 0.74 : 0.26), y = top + body * (i < 2 ? 0.588 : 0.858), k = over ? prog(e, 0, 0.3) : 0, late = over ? prog(e, 0.25 + i * 0.12, 0.45 + i * 0.12) : 0;
-        c.save(); c.translate(x, y); c.rotate((hash(i + s.n) - 0.5) * 0.02 + (over && !right ? k * (hash(i) - 0.5) * 0.03 : 0)); const size = inn * (right ? 1 + 0.03 * k + 0.008 * Math.sin(t * 7) * k : 1 - 0.07 * k); c.scale(size, size);
-        c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(-bw / 2 + 8, -bh / 2 + 10, bw, bh); c.fillStyle = over && !right ? '#c9c5bb' : HUES[i]; c.beginPath(); for (let j = 0; j <= 14; j++) c.lineTo(-bw / 2 + j / 14 * bw, -bh / 2 + (hash(i * 40 + j) - 0.5) * 7); for (let j = 14; j >= 0; j--) c.lineTo(-bw / 2 + j / 14 * bw, bh / 2 + (hash(i * 40 + j + 20) - 0.5) * 7); c.closePath(); c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.lineWidth = 9 * u0; c.stroke(); c.fill();
-        ransom(c, 'ABCD'[i], -bw / 2 + bh * 0.46, 0, bh * 0.68, 9, { seed: i * 3 + 1, look: i === 3 ? [SERIF, 400, INK, PAPER] : undefined }); headline(c, o, bh * 0.4, -bh * 0.15 * k, Math.min(bh * 0.36, 46 * u0) * (1 - 0.18 * k), { max: bw - bh * 1.05, lines: 2, bg: null, fg: over && !right ? '#6b675f' : INK, font: SANS, weight: 900 });
-        if (late > 0) { const word = right ? 'RIGTIGT' : 'FORKERT', q = lerp(2.6, 1, outCubic(late)); const full = right ? `${word}: ${z.count[i]} hold` : word, zz = bh * 0.235; c.font = `900 ${zz}px ${SANS}`; c.translate(bw / 2 - c.measureText(full).width / 2 - zz * 0.8, bh * 0.31); c.rotate(-0.025); c.scale(q, q); c.globalAlpha = late; headline(c, full, 0, 0, zz, { bg: right ? INK : RED, fg: right ? '#ffd21f' : '#fff', font: SANS, weight: 900 }); }
+        const inn = outBack(prog(d, 1 + i * 0.16, 1.35 + i * 0.16)); if (inn <= 0) return; const right = i === z.right, dim = over && !right && !z.trend, x = W * (i % 2 ? 0.74 : 0.26), y = top + body * (i < 2 ? 0.588 : 0.858), k = over ? prog(e, 0, 0.3) : 0, late = over ? prog(e, 0.25 + i * 0.12, 0.45 + i * 0.12) : 0;
+        c.save(); c.translate(x, y); c.rotate((hash(i + s.n) - 0.5) * 0.02 + (dim ? k * (hash(i) - 0.5) * 0.03 : 0)); const size = inn * (right ? 1 + 0.03 * k + 0.008 * Math.sin(t * 7) * k : dim ? 1 - 0.07 * k : 1); c.scale(size, size);
+        c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(-bw / 2 + 8, -bh / 2 + 10, bw, bh); c.fillStyle = dim ? '#c9c5bb' : HUES[i]; c.beginPath(); for (let j = 0; j <= 14; j++) c.lineTo(-bw / 2 + j / 14 * bw, -bh / 2 + (hash(i * 40 + j) - 0.5) * 7); for (let j = 14; j >= 0; j--) c.lineTo(-bw / 2 + j / 14 * bw, bh / 2 + (hash(i * 40 + j + 20) - 0.5) * 7); c.closePath(); c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.lineWidth = 9 * u0; c.stroke(); c.fill();
+        ransom(c, 'ABCD'[i], -bw / 2 + bh * 0.46, 0, bh * 0.68, 9, { seed: i * 3 + 1, look: i === 3 ? [SERIF, 400, INK, PAPER] : undefined }); headline(c, o, bh * 0.4, -bh * 0.15 * k, Math.min(bh * 0.36, 46 * u0) * (1 - 0.18 * k), { max: bw - bh * 1.05, lines: 2, bg: null, fg: dim ? '#6b675f' : INK, font: SANS, weight: 900 });
+        if (late > 0) { const place = z.trend ? z.ranks[i] + 1 : 0, word = z.trend ? `${place}. PLADS` : right ? 'RIGTIGT' : 'FORKERT', q = lerp(2.6, 1, outCubic(late)); const full = right || z.trend ? `${word}: ${z.count[i]} hold` : word, zz = bh * 0.235; c.font = `900 ${zz}px ${SANS}`; c.translate(bw / 2 - c.measureText(full).width / 2 - zz * 0.8, bh * 0.31); c.rotate(-0.025); c.scale(q, q); c.globalAlpha = late; headline(c, full, 0, 0, zz, { bg: right || z.trend ? INK : RED, fg: right || z.trend ? '#ffd21f' : '#fff', font: SANS, weight: 900 }); }
         c.restore();
       });
       if (!over && d > 0.6) { const hot = sec <= 5 && !calm, pulse = hot ? 1 + 0.16 * (1 - (left / 1000) % 1) : 1; headline(c, String(sec), W - disk * 3.4, top + disk * 1.06, Math.min(104 * u0, disk * 1.05), { bg: hot ? RED : INK, fg: hot ? '#fff' : '#ffd21f', rot: -0.04, scale: pulse, seed: 4 }); }
@@ -107,13 +107,13 @@ export function scene(canvas, get, tap) { // get(): se storskærmen i gamemaster
       if (allAt > 0) { burst(c, t, allAt + 0.4, mid, H * 0.5, { n: 130, seed: s.n, speed: W * 0.8, size: 13, life: 2.4, colors: [PAPER, INK, ...FIELDS] }); misprint(c, W, H, t - allAt - 0.4, 1); }
       if (d > 0.45) misprint(c, W, H, d - 0.45 - s.cat.length * 0.035, 0.8);
     } else {
-      const [a, b] = s.phase === 'ready' ? ['Gør jer klar', s.muld ? 'Kig på jeres telefon, og hold den for jer selv' : 'Første sang er på vej'] : ['Deadline!', 'Svarene er afleveret. Redaktionen gør forsiden klar'];
+      const [a, b] = s.phase === 'ready' ? ['Gør jer klar', 'Første sang er på vej'] : ['Deadline!', 'Svarene er afleveret. Redaktionen gør forsiden klar'];
       ransom(c, a, mid, top + body * 0.42, Math.min(body * 0.55, W * 0.13), d - 0.4, { max: W * 0.92, rot: -0.02, seed: 4 }); headline(c, b, mid, top + body * 0.83, 62 * u0, { max: W * 0.9, bg: INK, fg: PAPER, rot: 0.012, scale: outBack(prog(d, 1, 1.35)) });
     }
 
     // løbebåndet
     c.fillStyle = INK; c.fillRect(0, floor, W, foot + 1); c.fillStyle = RED; c.fillRect(0, floor, W, 5); c.font = `800 ${foot * 0.38}px ${SANS}`; c.textAlign = 'left'; c.textBaseline = 'middle';
-    const news = [s.phase === 'q' ? `${done.size} af ${s.teams.length} hold har svaret` : s.phase === 'lobby' ? `Gå til ${s.host}/nytår og skriv ${s.code}` : 'Hold godt fast i avisen', 'Jo hurtigere svar, jo flere point', ...(s.kort ? ['Et kort kan afbryde udsendelsen når som helst'] : []), ...LINES], pad = foot * 0.9, wide = news.map(x => c.measureText(x).width + pad), sum = wide.reduce((a, b) => a + b); let q = calm ? 24 : -((t * 85 * u0) % sum);
+    const news = [s.phase === 'q' ? `${done.size} af ${s.teams.length} hold har svaret` : s.phase === 'lobby' ? grid ? 'Scan QR-koden med din telefon' : `Spilkode ${s.code}` : 'Hold godt fast i avisen', 'Jo hurtigere svar, jo flere point', ...(s.kort ? ['Et kort kan afbryde udsendelsen når som helst'] : []), ...LINES], pad = foot * 0.9, wide = news.map(x => c.measureText(x).width + pad), sum = wide.reduce((a, b) => a + b); let q = calm ? 24 : -((t * 85 * u0) % sum);
     for (let i = 0; q < W; i = (i + 1) % news.length) { if (q + wide[i] > 0) { c.fillStyle = PAPER; c.fillText(news[i], q, floor + foot * 0.54); c.fillStyle = '#ffd21f'; c.fillRect(q + wide[i] - pad * 0.62, floor + foot * 0.46, foot * 0.16, foot * 0.16); } q += wide[i]; }
     grain(c, W, H, t);
   });
